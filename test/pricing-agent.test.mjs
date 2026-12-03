@@ -62,6 +62,7 @@ test('a change is announced on the ledger before it takes effect', async () => {
   assert.equal(pub.sent.length, 1);
   const m = pub.sent[0];
   assert.equal(m.schema, PRICE_SCHEMA);
+  assert.equal(m.source, 'gateway', 'a live window is labelled as one');
   assert.equal(m.epoch, 1);
   assert.equal(m.factorBps, 11_000);
   assert.equal(m.previousFactorBps, 10_000);
@@ -133,6 +134,19 @@ test('a receipt without a consensus time is not proof of announcement', async ()
   assert.match(r.reason, /no consensus timestamp/);
 });
 
+test('a scripted window says so on the ledger, and the label is checked', async () => {
+  const clock = fakeClock(T);
+  const pub = recordingPublisher({ clock });
+  await tick({ book: busyBook(), clock, publish: pub.publish, source: 'scripted-demo' });
+  assert.equal(pub.sent[0].source, 'scripted-demo');
+  for (const bad of ['', 'Gateway', 'x'.repeat(40), 7, 'a b']) {
+    await assert.rejects(
+      tick({ book: busyBook(), clock, publish: pub.publish, source: bad }),
+      /source must be/,
+    );
+  }
+});
+
 test('one change at a time: a pending epoch holds the next tick', async () => {
   const clock = fakeClock(T);
   const book = busyBook();
@@ -179,6 +193,7 @@ test('an announcement stays one consensus message, limits included', () => {
     previousEpoch: 999_998,
     previousFactorBps: 29_000,
     effectiveAt: new Date(T).toISOString(),
+    source: 'scripted-demo-xxxxxxxxxxxxxxxxxx',
     reason: 'demand-high',
     window: { quotes: 9_999_999, paid: 9_999_999 },
     conversionBps: 10_000,

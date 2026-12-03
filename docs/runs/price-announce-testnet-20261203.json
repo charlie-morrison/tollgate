@@ -1,0 +1,49 @@
+{
+  "what": "First pricing-agent announcement on Hedera testnet (tools/price-announce-testnet.mjs, scripted window 5 quotes / 4 paid).",
+  "run_at_utc": "2026-12-03T18:54Z",
+  "topic": {
+    "id": "0.0.11717518",
+    "memo": "Tollgate — price announcements (tollgate.price.v1)",
+    "admin_key": null,
+    "submit_key": "operator ECDSA key (only the gateway operator can announce prices)"
+  },
+  "mirror_record": {
+    "consensus_timestamp": "1796324062.318604223",
+    "sequence_number": 1,
+    "payer_account_id": "0.0.10181137",
+    "running_hash": "2dwRMy0U/zaIhCDS8AHxg9oirkaVbr/cIgQae4Nz+hTToIFaIVnvzdk8mfQESdsk"
+  },
+  "announcement": {
+    "schema": "tollgate.price.v1",
+    "source": "scripted-demo",
+    "epoch": 1,
+    "factorBps": 11000,
+    "previousEpoch": 0,
+    "previousFactorBps": 10000,
+    "effectiveAt": "2026-12-03T18:54:51.918Z",
+    "reason": "demand-high",
+    "window": {
+      "quotes": 5,
+      "paid": 4
+    },
+    "conversionBps": 8000,
+    "limits": {
+      "minFactorBps": 7000,
+      "maxFactorBps": 30000,
+      "maxStepBps": 1000,
+      "hiBps": 6000,
+      "loBps": 2000,
+      "minSample": 3
+    },
+    "policy": "tollgate src/pricing.mjs nextFactor"
+  },
+  "checks_passed": [
+    "bytes on the mirror equal what was published",
+    "consensus before effectiveAt (29,599 ms of notice left)",
+    "payer is the operator",
+    "nextFactor on the published window reproduces factorBps"
+  ],
+  "read_it_yourself": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11717518/messages/1",
+  "hashscan": "https://hashscan.io/testnet/topic/0.0.11717518",
+  "mirror_response_sha256": "1dfce5e8041bf9f62f30485d473d051c56bd035f74fe4f6c520d34d4d12e85ec"
+}

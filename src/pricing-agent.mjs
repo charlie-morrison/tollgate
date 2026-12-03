@@ -31,9 +31,21 @@ export class PriceAnnouncementError extends Error {
 }
 
 /** The public record of one price change. Everything a reader needs to re-run the decision. */
-export function buildPriceAnnouncement({ previous, next, effectiveAt, decision, window, limits }) {
+export function buildPriceAnnouncement({
+  previous,
+  next,
+  effectiveAt,
+  decision,
+  window,
+  limits,
+  source = 'gateway',
+}) {
   return {
     schema: PRICE_SCHEMA,
+    // Where the window came from. 'gateway' = counted by a live handler. Anything else
+    // (a scripted demo) says so on the ledger, so scripted demand is never mistaken for
+    // real buyers by someone reading the topic.
+    source,
     epoch: next.epoch,
     factorBps: next.factorBps,
     previousEpoch: previous.epoch,
@@ -82,7 +94,11 @@ export async function tick({
   publish,
   noticeMs = DEFAULT_NOTICE_MS,
   publishTimeoutMs = Math.floor(noticeMs / 2),
+  source = 'gateway',
 }) {
+  if (typeof source !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(source)) {
+    throw new PriceAnnouncementError(`source must be a short lowercase label, got ${JSON.stringify(source)}`);
+  }
   if (typeof publish !== 'function') {
     throw new PriceAnnouncementError('a pricing agent with nowhere to announce must not run');
   }
@@ -113,7 +129,15 @@ export async function tick({
     { epoch: current.epoch + 1, factorBps: decision.factorBps, effectiveAt },
     now,
   );
-  const message = buildPriceAnnouncement({ previous: current, next, effectiveAt, decision, window, limits: l });
+  const message = buildPriceAnnouncement({
+    previous: current,
+    next,
+    effectiveAt,
+    decision,
+    window,
+    limits: l,
+    source,
+  });
 
   const withdraw = (why) => {
     const t = clock();
