@@ -17,18 +17,11 @@
  */
 
 import { SCHEDULE } from './meter.mjs';
+import { NEUTRAL_FACTOR_BPS, PricingConfigError, applyFactor } from './factor.mjs';
 
-export const NEUTRAL_FACTOR_BPS = 10_000;
+export { NEUTRAL_FACTOR_BPS, PricingConfigError, applyFactor };
+
 const BPS = 10_000n;
-
-/** Thrown for a configuration or input the policy refuses to run on. Never defaulted around. */
-export class PricingConfigError extends Error {
-  constructor(message, { field = null } = {}) {
-    super(message);
-    this.name = 'PricingConfigError';
-    this.field = field;
-  }
-}
 
 /**
  * Default owner limits.
@@ -49,20 +42,6 @@ export const DEFAULT_LIMITS = Object.freeze({
 
 function isWhole(n) {
   return Number.isSafeInteger(n) && n >= 0;
-}
-
-/** Scale an amount by a factor in basis points, rounding up. */
-export function applyFactor(amount, factorBps) {
-  if (typeof amount !== 'bigint' || amount < 0n) {
-    throw new PricingConfigError(`amount must be a non-negative BigInt, got ${String(amount)}`);
-  }
-  if (!Number.isSafeInteger(factorBps) || factorBps <= 0) {
-    throw new PricingConfigError(`factorBps must be a positive integer, got ${factorBps}`, {
-      field: 'factorBps',
-    });
-  }
-  const scaled = amount * BigInt(factorBps);
-  return (scaled + BPS - 1n) / BPS;
 }
 
 /**
