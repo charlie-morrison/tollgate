@@ -1,0 +1,149 @@
+/**
+ * The price book: which pricing epoch is live, which one is announced next, and which
+ * old one is still honoured.
+ *
+ * The problem it exists for. A buyer asks, gets a 402 quoting epoch N, signs that amount
+ * and comes back a few seconds later. If the price moved to epoch N+1 in between, the
+ * handler would re-meter the request under N+1 and reject a payment that was correct
+ * when it was signed. So a price change is never instantaneous:
+ *
+ *   - it is ANNOUNCED first, as a pending epoch with a future `effectiveAt`;
+ *   - at `effectiveAt` it becomes current, and the epoch it replaced stays acceptable
+ *     for `graceMs` after that instant. The grace is measured from the announced
+ *     switch time, not from whenever a request happened to notice the switch, so the
+ *     window is the same for every reader of the public record.
+ *
+ * Every method takes `now` explicitly. Nothing here reads a clock on its own, which is
+ * what makes the switch and the grace boundary testable to the millisecond.
+ */
+
+import { BASE_EPOCH } from './meter.mjs';
+
+export const DEFAULT_GRACE_MS = 120_000;
+
+export class PriceBookError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PriceBookError';
+  }
+}
+
+function checkInstant(now) {
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new PriceBookError(`now must be epoch milliseconds, got ${now}`);
+  }
+  return now;
+}
+
+function freezeEpoch({ epoch, factorBps }) {
+  if (!Number.isSafeInteger(epoch) || epoch < 0) {
+    throw new PriceBookError(`epoch must be a whole number, got ${epoch}`);
+  }
+  if (!Number.isSafeInteger(factorBps) || factorBps <= 0) {
+    throw new PriceBookError(`factorBps must be a positive integer, got ${factorBps}`);
+  }
+  return Object.freeze({ epoch, factorBps });
+}
+
+export class PriceBook {
+  #current;
+  #previous = null;
+  #switchedAt = null;
+  #pending = null;
+  #graceMs;
+
+  constructor({ initial = BASE_EPOCH, graceMs = DEFAULT_GRACE_MS } = {}) {
+    if (!Number.isSafeInteger(graceMs) || graceMs < 0) {
+      throw new PriceBookError(`graceMs must be a whole number of milliseconds, got ${graceMs}`);
+    }
+    this.#current = freezeEpoch(initial);
+    this.#graceMs = graceMs;
+  }
+
+  get graceMs() {
+    return this.#graceMs;
+  }
+
+  /** A pending epoch whose time has come becomes current. Idempotent. */
+  #advance(now) {
+    if (this.#pending && now >= this.#pending.effectiveAt) {
+      this.#previous = this.#current;
+      this.#switchedAt = this.#pending.effectiveAt;
+      this.#current = freezeEpoch(this.#pending);
+      this.#pending = null;
+    }
+  }
+
+  /** The epoch new quotes are made under. */
+  current(now) {
+    this.#advance(checkInstant(now));
+    return this.#current;
+  }
+
+  /**
+   * Epochs a payment may satisfy right now, current first.
+   *
+   * The handler tries these as its OWN offers, in this order, and the buyer's signature
+   * selects one by matching its amount. The buyer never names an epoch: a buyer who
+   * could would name the cheapest one on record.
+   */
+  acceptable(now) {
+    this.#advance(checkInstant(now));
+    const list = [this.#current];
+    if (this.#previous && now < this.#switchedAt + this.#graceMs) list.push(this.#previous);
+    return list;
+  }
+
+  /**
+   * Announce the next epoch.
+   *
+   * Refused unless it is exactly the next number, nothing else is pending, and it takes
+   * effect strictly in the future: a change that is already in effect when announced is
+   * a change nobody was warned about.
+   */
+  announce({ epoch, factorBps, effectiveAt }, now) {
+    this.#advance(checkInstant(now));
+    if (this.#pending) {
+      throw new PriceBookError(`epoch ${this.#pending.epoch} is already pending`);
+    }
+    if (epoch !== this.#current.epoch + 1) {
+      throw new PriceBookError(`next epoch must be ${this.#current.epoch + 1}, got ${epoch}`);
+    }
+    if (!Number.isSafeInteger(effectiveAt) || effectiveAt <= now) {
+      throw new PriceBookError(`effectiveAt must be in the future, got ${effectiveAt} at ${now}`);
+    }
+    const e = freezeEpoch({ epoch, factorBps });
+    this.#pending = Object.freeze({ ...e, effectiveAt });
+    return this.#pending;
+  }
+
+  /**
+   * Withdraw a pending epoch before it takes effect. Used when the public announcement
+   * could not be made in time: a price change with no public record must not happen.
+   */
+  cancel(epoch, now) {
+    this.#advance(checkInstant(now));
+    if (!this.#pending || this.#pending.epoch !== epoch) {
+      throw new PriceBookError(`epoch ${epoch} is not pending`);
+    }
+    this.#pending = null;
+  }
+
+  /** What /schedule and the 402 tell a buyer about the price over time. */
+  view(now) {
+    this.#advance(checkInstant(now));
+    const graceOpen = this.#previous && now < this.#switchedAt + this.#graceMs;
+    return {
+      current: { ...this.#current },
+      next: this.#pending
+        ? { ...this.#pending, effectiveAt: new Date(this.#pending.effectiveAt).toISOString() }
+        : null,
+      stillAccepted: graceOpen
+        ? {
+            ...this.#previous,
+            until: new Date(this.#switchedAt + this.#graceMs).toISOString(),
+          }
+        : null,
+    };
+  }
+}

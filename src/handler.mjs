@@ -24,7 +24,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { meter, publishedSchedule, InvalidRequestError } from './meter.mjs';
+import { meter, priceFor, publishedSchedule, InvalidRequestError } from './meter.mjs';
 import {
   buildChallenge,
   readPaymentHeader,
@@ -70,8 +70,16 @@ export function candidateRequirements({ config, price, resource }) {
 }
 
 /** The 402 body, carrying one offer per asset we accept. */
-function challengeFor({ config, price, resource, reason }) {
-  const challenge = buildChallenge({ config, price, resource, schedule: publishedSchedule() });
+function challengeFor({ config, price, resource, reason, pricing, priceView }) {
+  const challenge = buildChallenge({
+    config,
+    price,
+    resource,
+    schedule: publishedSchedule(pricing),
+  });
+  // An announced change travels with every quote, so a buyer who is about to sign
+  // knows the price will move and when, instead of finding out from a rejection.
+  if (priceView) challenge.pricing = priceView;
   if (config.token) {
     challenge.accepts.push(
       buildTokenOffer({ base: challenge.accepts[0], token: config.token, price }),
@@ -135,6 +143,8 @@ export class ReplayGuard {
  * @param {object} args.config             { payTo, facilitator: { url, feePayer } }
  * @param {ReplayGuard} args.replayGuard
  * @param {(request: object) => Promise<any>} args.serve   produces the paid-for data
+ * @param {import('./epochs.mjs').PriceBook} [args.priceBook]  live pricing epochs; absent =
+ *                                         the base schedule, exactly as before the agent
  * @param {object} [args.deps]             injection seam for tests
  * @returns {Promise<{status: number, headers: object, body: object}>}
  */
@@ -145,6 +155,7 @@ export async function handleRequest({
   config,
   replayGuard,
   serve,
+  priceBook = null,
   deps = {},
 }) {
   const {
@@ -153,9 +164,16 @@ export async function handleRequest({
     emit = emitReceipt,
     fetchImpl,
     timeoutMs,
+    now: clock = Date.now,
   } = deps;
 
   const parsed = new URL(url);
+
+  // One reading of the clock per request, so every decision below (which epoch quotes,
+  // which epochs a payment may match) is made against the same instant.
+  const now = clock();
+  const pricing = priceBook ? priceBook.current(now) : undefined;
+  const priceView = priceBook ? priceBook.view(now) : undefined;
 
   if (method !== 'GET' && method !== 'HEAD') {
     return json(405, { error: 'method not allowed', allow: 'GET' }, { Allow: 'GET' });
@@ -178,12 +196,16 @@ export async function handleRequest({
       receipts: config.receipts?.topicId
         ? { topicId: config.receipts.topicId, writeEnabled: Boolean(config.receipts.operatorKey) }
         : null,
-      schedule: publishedSchedule(),
+      schedule: publishedSchedule(pricing),
+      ...(priceView ? { pricing: priceView } : {}),
     });
   }
 
   if (parsed.pathname === '/schedule') {
-    return json(200, { schedule: publishedSchedule() });
+    return json(200, {
+      schedule: publishedSchedule(pricing),
+      ...(priceView ? { pricing: priceView } : {}),
+    });
   }
 
   // The public settlement trail. Free and keyless, deliberately: an audit trail you have
@@ -210,14 +232,14 @@ export async function handleRequest({
     // a bare `/query` is priced at. Not a constant repeated here — a constant would be
     // free to drift away from the meter, and a discovery document that misquotes is
     // worse than one that does not exist.
-    const { price: referencePrice } = meter(new URLSearchParams());
+    const { price: referencePrice } = meter(new URLSearchParams(), pricing);
     const resource = `${parsed.origin}${REFERENCE_RESOURCE_PATH}`;
     // Built from the CHALLENGE, not from the verification requirements. The two disagree
     // about one field on purpose: the 402 advertises `asset: "HBAR"` while the facilitator
     // envelope names the same asset `0.0.0`, Hedera's id for it. A directory consumer
     // compares a listing against the 402 it gets back, so the listing has to be the 402's
     // view. Publishing the internal form would have listed an asset no buyer ever sees.
-    const reference = challengeFor({ config, price: referencePrice, resource });
+    const reference = challengeFor({ config, price: referencePrice, resource, pricing });
     return json(
       200,
       buildDiscoveryDocument({
@@ -244,7 +266,7 @@ export async function handleRequest({
   let request;
   let price;
   try {
-    ({ request, price } = meter(parsed.searchParams));
+    ({ request, price } = meter(parsed.searchParams, pricing));
   } catch (err) {
     if (err instanceof InvalidRequestError) {
       return json(400, { error: 'invalid request', detail: err.message, param: err.param });
@@ -262,7 +284,10 @@ export async function handleRequest({
     if (!(err instanceof PaymentHeaderError)) throw err;
     // The reason travels with the challenge. "You sent no payment" and "you sent an empty
     // one" are different mistakes and a buyer debugging at 3am should not have to guess.
-    return json(402, challengeFor({ config, price, resource, reason: err.reason }));
+    return json(
+      402,
+      challengeFor({ config, price, resource, reason: err.reason, pricing, priceView }),
+    );
   }
 
   // The terms are ours. Nothing from the buyer's envelope reaches this call except the
@@ -276,17 +301,31 @@ export async function handleRequest({
   // deliberately no code path here that reads an asset from the buyer, not even as a hint
   // for ordering, because a hint that reorders a list of candidates is one refactor away
   // from being the thing that chooses.
-  const candidates = candidateRequirements({ config, price, resource });
+  //
+  // Pricing epochs follow the same rule. Right after a price change the previous epoch
+  // stays acceptable for a short grace window, so a buyer who signed the amount we
+  // quoted a moment ago is not rejected for our change. The epochs come from the price
+  // book in a fixed order (current first); the buyer never names one, because a buyer who
+  // could name the epoch would name the cheapest one still on record.
+  const epochs = priceBook ? priceBook.acceptable(now) : [undefined];
+  const candidates = [];
+  for (const epoch of epochs) {
+    const epochPrice = epoch === undefined ? price : priceFor(request, epoch);
+    for (const requirements of candidateRequirements({ config, price: epochPrice, resource })) {
+      candidates.push({ requirements, epoch, price: epochPrice });
+    }
+  }
 
   // 3. Verify against each of our own offers until one is satisfied.
   let verdict;
   let requirements;
+  let matched;
   for (const candidate of candidates) {
     try {
       // eslint-disable-next-line no-await-in-loop -- ordered by design; see above
       verdict = await verify({
         baseUrl: config.facilitator.url,
-        requirements: candidate,
+        requirements: candidate.requirements,
         transaction: payment.transaction,
         fetchImpl,
         timeoutMs,
@@ -307,13 +346,14 @@ export async function handleRequest({
       }
       throw err;
     }
-    requirements = candidate;
+    requirements = candidate.requirements;
+    matched = candidate;
     if (verdict.isValid) break;
   }
 
   if (!verdict.isValid) {
     return json(402, {
-      ...challengeFor({ config, price, resource }),
+      ...challengeFor({ config, price, resource, pricing, priceView }),
       error: 'payment rejected',
       reason: verdict.invalidReason,
     });
@@ -360,7 +400,7 @@ export async function handleRequest({
     // A definitive refusal, so the buyer may retry with a corrected payment.
     replayGuard.release(replayKey);
     return json(402, {
-      ...challengeFor({ config, price, resource }),
+      ...challengeFor({ config, price, resource, pricing, priceView }),
       error: 'settlement refused',
       reason: settlement.errorReason,
     });
@@ -401,8 +441,11 @@ export async function handleRequest({
               currency: 'token-unit',
               asset: requirements.asset,
               decimals: config.token?.decimals,
-              meteredPriceTinybar: price.toString(),
+              meteredPriceTinybar: matched.price.toString(),
             },
+      // Which epoch's price the payment matched: during a grace window it can be the
+      // previous one, and a buyer reconciling their spend should not have to infer that.
+      ...(matched.epoch ? { pricedUnder: { ...matched.epoch } } : {}),
       settlement: { transactionId: settlement.transactionId, payer: verdict.payer },
       data,
     },
