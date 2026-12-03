@@ -90,7 +90,12 @@ export function validateLimits(limits, schedule = SCHEDULE) {
   return Object.freeze(l);
 }
 
-/** Conversion of a window in basis points, rounded down; null when nothing was quoted. */
+/**
+ * Conversion of a window in basis points, rounded down; null when nothing was quoted.
+ *
+ * It can exceed 10_000. A buyer who reads /schedule and pays without ever asking for a
+ * 402 is a payment with no quote, and that is real demand, not a counting error.
+ */
 export function conversionBps({ quotes, paid }) {
   if (quotes === 0) return null;
   return Number((BigInt(paid) * BPS) / BigInt(quotes));
@@ -113,24 +118,20 @@ export function nextFactor({ factorBps, window, limits = {} }) {
   if (!window || !isWhole(window.quotes) || !isWhole(window.paid)) {
     throw new PricingConfigError('window needs whole-number quotes and paid', { field: 'window' });
   }
-  if (window.paid > window.quotes) {
-    // Counters are keyed by the epoch a payment was QUOTED under, so this cannot happen
-    // in a correct gateway. If it does, the counting is broken and any decision is noise.
-    throw new PricingConfigError(
-      `paid ${window.paid} exceeds quotes ${window.quotes}: counters are miskeyed`,
-      { field: 'window' },
-    );
-  }
 
   const { quotes, paid } = window;
   const conv = conversionBps(window);
   const hold = (reason) => ({ factorBps, changed: false, reason, conversionBps: conv });
 
-  if (quotes < l.minSample) return hold('small-sample');
+  if (quotes < l.minSample && paid < l.minSample) return hold('small-sample');
 
-  // paid / quotes >= hi  <=>  paid * 10000 >= hi * quotes, in integers.
-  const high = BigInt(paid) * BPS >= BigInt(l.hiBps) * BigInt(quotes) && paid >= l.minSample;
-  const low = BigInt(paid) * BPS <= BigInt(l.loBps) * BigInt(quotes);
+  // paid / quotes >= hi  <=>  paid * 10000 >= hi * quotes, in integers. Raising needs
+  // minSample PAYING buyers; lowering needs minSample quotes. Paying costs money and
+  // asking does not, so the asymmetry is the point: anyone can spam free quotes, and the
+  // most that buys them is a lower price, never below the owner floor and never below
+  // the settlement fee. Pushing the price up takes real payments.
+  const high = paid >= l.minSample && BigInt(paid) * BPS >= BigInt(l.hiBps) * BigInt(quotes);
+  const low = quotes >= l.minSample && BigInt(paid) * BPS <= BigInt(l.loBps) * BigInt(quotes);
 
   if (high) {
     const next = Math.min(factorBps + l.maxStepBps, l.maxFactorBps);

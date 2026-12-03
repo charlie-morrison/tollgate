@@ -113,3 +113,28 @@ test('the clock is an argument, and a bad one is refused', () => {
   assert.throws(() => new PriceBook({ graceMs: -1 }), /graceMs/);
   assert.throws(() => new PriceBook({ initial: { epoch: 0, factorBps: 0 } }), /factorBps/);
 });
+
+test('quotes and payments are counted per epoch, and a new epoch starts empty', () => {
+  const book = bookWithSwitch();
+  assert.deepEqual(book.window(0), { quotes: 0, paid: 0 });
+  book.recordQuote(0, T + S);
+  book.recordQuote(0, T + 2 * S);
+  book.recordPaid(0, T + 3 * S);
+  assert.deepEqual(book.window(0), { quotes: 2, paid: 1 });
+  assert.deepEqual(book.window(1), { quotes: 0, paid: 0 });
+  // After the switch, quotes count to epoch 1 and a grace payment still to epoch 0.
+  assert.equal(book.recordQuote(1, T + 31 * S), true);
+  assert.equal(book.recordPaid(0, T + 32 * S), true);
+  assert.deepEqual(book.window(0), { quotes: 2, paid: 2 });
+  assert.deepEqual(book.window(1), { quotes: 1, paid: 0 });
+});
+
+test('an epoch no longer tracked is not counted, and says so instead of throwing', () => {
+  const book = bookWithSwitch();
+  book.recordQuote(0, T);
+  book.announce({ epoch: 2, factorBps: 12_000, effectiveAt: T + 300 * S }, T + 200 * S);
+  // At the second switch epoch 0 is two behind: its counters are dropped.
+  assert.equal(book.recordPaid(0, T + 301 * S), false);
+  assert.deepEqual(book.window(0), { quotes: 0, paid: 0 });
+  assert.equal(book.recordQuote(7, T + 301 * S), false, 'a future epoch is not counted either');
+});

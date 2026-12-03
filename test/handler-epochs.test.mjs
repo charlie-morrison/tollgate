@@ -147,3 +147,21 @@ test('without a price book nothing about the response changes', async () => {
   assert.equal(paid.res.status, 200);
   assert.equal('pricedUnder' in paid.res.body, false);
 });
+
+test('a free quote and a settled payment are counted against the right epochs', async () => {
+  const book = switchingBook();
+  await run({ at: T + 10 * S, book });                         // quote under 0
+  await run({ at: SWITCH + 2 * S, book });                     // quote under 1
+  await run({ at: SWITCH + 3 * S, book, signedAmount: OLD });  // grace payment: epoch 0
+  await run({ at: SWITCH + 4 * S, book, signedAmount: NEW });  // paid under 1
+  assert.deepEqual(book.window(0), { quotes: 1, paid: 1 });
+  assert.deepEqual(book.window(1), { quotes: 1, paid: 1 });
+});
+
+test('rejected payments and non-quote paths count nothing', async () => {
+  const book = switchingBook();
+  await run({ at: SWITCH + 200 * S, book, signedAmount: OLD });     // rejected after grace
+  await run({ at: SWITCH + 200 * S, book, url: 'http://svc.example/schedule' });
+  await run({ at: SWITCH + 200 * S, book, url: 'http://svc.example/query?records=abc' });
+  assert.deepEqual(book.window(1), { quotes: 0, paid: 0 });
+});

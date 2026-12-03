@@ -282,6 +282,8 @@ export async function handleRequest({
     payment = readPaymentHeader(getHeader('x-payment'));
   } catch (err) {
     if (!(err instanceof PaymentHeaderError)) throw err;
+    // Demand, as the pricing agent reads it: a buyer was shown this epoch's price.
+    if (priceBook) priceBook.recordQuote(pricing.epoch, now);
     // The reason travels with the challenge. "You sent no payment" and "you sent an empty
     // one" are different mistakes and a buyer debugging at 3am should not have to guess.
     return json(
@@ -404,6 +406,12 @@ export async function handleRequest({
       error: 'settlement refused',
       reason: settlement.errorReason,
     });
+  }
+
+  // Counted at settlement, against the epoch the signature matched, before serving: the
+  // money moved whether or not serving goes well.
+  if (priceBook && !priceBook.recordPaid(matched.epoch.epoch, now)) {
+    console.error(`[tollgate] payment under epoch ${matched.epoch.epoch} not counted: epoch no longer tracked`);
   }
 
   const data = await serve(request);

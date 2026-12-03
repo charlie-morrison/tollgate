@@ -51,6 +51,8 @@ export class PriceBook {
   #switchedAt = null;
   #pending = null;
   #graceMs;
+  /** epoch number -> { quotes, paid }, kept for the current and the previous epoch only. */
+  #counts = new Map();
 
   constructor({ initial = BASE_EPOCH, graceMs = DEFAULT_GRACE_MS } = {}) {
     if (!Number.isSafeInteger(graceMs) || graceMs < 0) {
@@ -71,7 +73,43 @@ export class PriceBook {
       this.#switchedAt = this.#pending.effectiveAt;
       this.#current = freezeEpoch(this.#pending);
       this.#pending = null;
+      for (const epoch of this.#counts.keys()) {
+        if (epoch < this.#previous.epoch) this.#counts.delete(epoch);
+      }
     }
+  }
+
+  #bump(epoch, field, now) {
+    this.#advance(checkInstant(now));
+    const live =
+      epoch === this.#current.epoch || (this.#previous && epoch === this.#previous.epoch);
+    // Counting must never fail a request, least of all a paid one: an epoch we no longer
+    // track is reported back as not counted, and the caller decides how loud to be.
+    if (!live) return false;
+    const c = this.#counts.get(epoch) ?? { quotes: 0, paid: 0 };
+    c[field] += 1;
+    this.#counts.set(epoch, c);
+    return true;
+  }
+
+  /** A 402 quote was served under `epoch`. */
+  recordQuote(epoch, now) {
+    return this.#bump(epoch, 'quotes', now);
+  }
+
+  /**
+   * A payment settled under `epoch`: the epoch whose price the buyer's signature matched,
+   * which during a grace window is the previous one. Keyed that way so a change is judged
+   * on the buyers who saw its price.
+   */
+  recordPaid(epoch, now) {
+    return this.#bump(epoch, 'paid', now);
+  }
+
+  /** The observation window of one epoch, as the pricing policy reads it. */
+  window(epoch) {
+    const c = this.#counts.get(epoch);
+    return { quotes: c?.quotes ?? 0, paid: c?.paid ?? 0 };
   }
 
   /** The epoch new quotes are made under. */

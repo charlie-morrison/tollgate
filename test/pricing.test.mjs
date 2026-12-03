@@ -110,10 +110,30 @@ test('a current factor outside the owner band is refused, not clamped', () => {
   assert.throws(() => at(31_000, 10, 10), /outside the owner band/);
 });
 
-test('more payments than quotes means the counters are broken', () => {
-  assert.throws(() => at(10_000, 3, 4), /miskeyed/);
+test('buyers who pay straight from the schedule count as demand', () => {
+  // An agent that reads /schedule and pays without asking for a 402 is a payment with no
+  // quote. That is the strongest demand signal there is, not a counting error.
+  assert.deepEqual(at(10_000, 0, 3), {
+    factorBps: 11_000, changed: true, reason: 'demand-high', conversionBps: null,
+  });
+  assert.equal(at(10_000, 1, 4).conversionBps, 40_000);
+  assert.equal(at(10_000, 2, 2).reason, 'small-sample', 'still below minSample on both sides');
+});
+
+test('a malformed window is refused', () => {
   assert.throws(() => at(10_000, -1, 0), /whole-number/);
+  assert.throws(() => at(10_000, 1.5, 0), /whole-number/);
   assert.throws(() => nextFactor({ factorBps: 10_000 }), /whole-number/);
+});
+
+test('free quotes alone can only lower the price, and only to the floor', () => {
+  // Quote spam costs nothing, so it must not be able to buy anything but the floor.
+  let f = 10_000;
+  for (let i = 0; i < 50; i++) f = at(f, 1_000, 0).factorBps;
+  assert.equal(f, DEFAULT_LIMITS.minFactorBps);
+  assert.ok(applyFactor(SCHEDULE.base, f) > SCHEDULE.measuredSettlementFee);
+  // And without payers no amount of quoting raises it.
+  assert.notEqual(at(10_000, 1_000_000, 2).reason, 'demand-high');
 });
 
 test('monotone: more paid out of the same quotes never lowers the factor', () => {
