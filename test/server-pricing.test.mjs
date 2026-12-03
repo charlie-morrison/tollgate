@@ -33,6 +33,28 @@ test('pricing alone is a valid job for the operator, with safe defaults', () => 
   assert.equal(cfg.pricing.intervalMs, 60_000);
   assert.equal(cfg.pricing.noticeMs, 30_000);
   assert.equal(cfg.pricing.graceMs, 120_000);
+  assert.equal(cfg.pricing.source, 'gateway');
+});
+
+test('a run whose buyers are our own accounts labels its windows, checked at boot', async () => {
+  const cfg = configFromEnv({ ...PRICED, TOLLGATE_PRICE_SOURCE: 'testnet-self-buyer' });
+  assert.equal(cfg.pricing.source, 'testnet-self-buyer');
+  assert.throws(() => configFromEnv({ ...PRICED, TOLLGATE_PRICE_SOURCE: 'Real Demand' }), /lowercase label/);
+
+  const at = Date.UTC(2026, 11, 3, 19);
+  const sent = [];
+  const { tickOnce } = pricingLoop({
+    book: busyBook(at),
+    pricing: cfg.pricing,
+    publish: async (m) => {
+      sent.push(m);
+      return { sequenceNumber: 1, consensusAt: at + 1_000 };
+    },
+    log: quietLog(),
+    clock: () => at,
+  });
+  assert.equal((await tickOnce()).action, 'announced');
+  assert.equal(sent[0].source, 'testnet-self-buyer', 'the label reaches the ledger message');
 });
 
 test('pricing limits come from the environment and are checked at boot', () => {

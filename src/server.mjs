@@ -117,6 +117,7 @@ export function pricingLoop({ book, pricing, publish, log = console, clock = Dat
         clock,
         publish,
         noticeMs: pricing.noticeMs,
+        source: pricing.source,
       });
       if (r.action !== 'hold') {
         log.log(
@@ -312,7 +313,16 @@ export function configFromEnv(env = process.env) {
       intervalMs: whole('TOLLGATE_PRICE_INTERVAL_MS', 60_000),
       noticeMs: whole('TOLLGATE_PRICE_NOTICE_MS', 30_000),
       graceMs: whole('TOLLGATE_PRICE_GRACE_MS', 120_000),
+      // Who the counted buyers are, as written on the ledger with every change. A test
+      // run whose only buyers are our own accounts must not publish its windows as
+      // market demand, so the operator says so here and the announcements carry it.
+      source: env.TOLLGATE_PRICE_SOURCE || 'gateway',
     };
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(pricing.source)) {
+      throw new Error(
+        `TOLLGATE_PRICE_SOURCE must be a short lowercase label, got ${JSON.stringify(pricing.source)}`,
+      );
+    }
     if (pricing.intervalMs < 1_000 || pricing.noticeMs < 1_000) {
       throw new Error(
         'TOLLGATE_PRICE_INTERVAL_MS and TOLLGATE_PRICE_NOTICE_MS must be at least 1000',
