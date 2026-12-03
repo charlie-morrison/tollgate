@@ -1,0 +1,225 @@
+{
+ "source": "Hedera testnet mirror node, https://testnet.mirrornode.hedera.com, pulled 2026-12-03 ~19:10Z, timestamp >= 1796317200 (2026-12-03T17:00Z). Public data.",
+ "since": "1796317200",
+ "payee": {
+  "account": "0.0.10181166",
+  "transactions": [
+   {
+    "consensus_timestamp": "1796324621.589689032",
+    "transaction_id": "0.0.7162784-1796324613-330873120",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 397526,
+    "memo_base64": "eDQwMiB0b2xsZ2F0ZQ==",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 397526
+     },
+     {
+      "account": "0.0.7162784",
+      "amount": -397526
+     },
+     {
+      "account": "0.0.10181166",
+      "amount": 220000
+     },
+     {
+      "account": "0.0.10319277",
+      "amount": -220000
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324628.369609872",
+    "transaction_id": "0.0.7162784-1796324621-880425132",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 397526,
+    "memo_base64": "eDQwMiB0b2xsZ2F0ZQ==",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 397526
+     },
+     {
+      "account": "0.0.7162784",
+      "amount": -397526
+     },
+     {
+      "account": "0.0.10181166",
+      "amount": 220000
+     },
+     {
+      "account": "0.0.10319277",
+      "amount": -220000
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324634.669753281",
+    "transaction_id": "0.0.7162784-1796324630-290888393",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 397526,
+    "memo_base64": "eDQwMiB0b2xsZ2F0ZQ==",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 397526
+     },
+     {
+      "account": "0.0.7162784",
+      "amount": -397526
+     },
+     {
+      "account": "0.0.10181166",
+      "amount": 220000
+     },
+     {
+      "account": "0.0.10319277",
+      "amount": -220000
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324668.689653165",
+    "transaction_id": "0.0.7162784-1796324659-802422186",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 397526,
+    "memo_base64": "eDQwMiB0b2xsZ2F0ZQ==",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 397526
+     },
+     {
+      "account": "0.0.7162784",
+      "amount": -397526
+     },
+     {
+      "account": "0.0.10181166",
+      "amount": 242000
+     },
+     {
+      "account": "0.0.10319277",
+      "amount": -242000
+     }
+    ]
+   }
+  ]
+ },
+ "operator": {
+  "account": "0.0.10181137",
+  "transactions": [
+   {
+    "consensus_timestamp": "1796324060.941089104",
+    "transaction_id": "0.0.10181137-1796324055-689386474",
+    "name": "CONSENSUSCREATETOPIC",
+    "result": "SUCCESS",
+    "charged_tx_fee": 39276782,
+    "memo_base64": "",
+    "entity_id": "0.0.11717518",
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 39276782
+     },
+     {
+      "account": "0.0.10181137",
+      "amount": -39276782
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324062.318604223",
+    "transaction_id": "0.0.10181137-1796324054-973014086",
+    "name": "CONSENSUSSUBMITMESSAGE",
+    "result": "SUCCESS",
+    "charged_tx_fee": 734474,
+    "memo_base64": "",
+    "entity_id": "0.0.11717518",
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 734474
+     },
+     {
+      "account": "0.0.10181137",
+      "amount": -734474
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324063.518896006",
+    "transaction_id": "0.0.10181137-1796324057-769007187",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 196383,
+    "memo_base64": "",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.9",
+      "amount": 18
+     },
+     {
+      "account": "0.0.802",
+      "amount": 196383
+     },
+     {
+      "account": "0.0.10181137",
+      "amount": -196401
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324644.019576554",
+    "transaction_id": "0.0.10181137-1796324634-779259037",
+    "name": "CONSENSUSSUBMITMESSAGE",
+    "result": "SUCCESS",
+    "charged_tx_fee": 751485,
+    "memo_base64": "",
+    "entity_id": "0.0.11717518",
+    "transfers": [
+     {
+      "account": "0.0.802",
+      "amount": 751485
+     },
+     {
+      "account": "0.0.10181137",
+      "amount": -751485
+     }
+    ]
+   },
+   {
+    "consensus_timestamp": "1796324645.039423104",
+    "transaction_id": "0.0.10181137-1796324640-687580063",
+    "name": "CRYPTOTRANSFER",
+    "result": "SUCCESS",
+    "charged_tx_fee": 198763,
+    "memo_base64": "",
+    "entity_id": null,
+    "transfers": [
+     {
+      "account": "0.0.7",
+      "amount": 18
+     },
+     {
+      "account": "0.0.802",
+      "amount": 198763
+     },
+     {
+      "account": "0.0.10181137",
+      "amount": -198781
+     }
+    ]
+   }
+  ]
+ }
+}

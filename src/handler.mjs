@@ -38,6 +38,7 @@ import {
   FacilitatorError,
 } from './facilitator.mjs';
 import { buildReceipt, readReceipts, emitReceipt } from './receipts.mjs';
+import { readLedger } from './ledger.mjs';
 import { tokenAmountFor, buildTokenOffer, tokenSchedule } from './hts.mjs';
 import {
   buildDiscoveryDocument,
@@ -162,6 +163,7 @@ export async function handleRequest({
     verify = verifyPayment,
     settle = settlePayment,
     emit = emitReceipt,
+    ledger = readLedger,
     fetchImpl,
     timeoutMs,
     now: clock = Date.now,
@@ -228,6 +230,29 @@ export async function handleRequest({
     }
   }
 
+  // Profit and loss, recomputed from the public mirror on every read. Free and keyless
+  // for the same reason as /receipts: a profit figure only we can produce is a claim, and
+  // one anybody can recompute from the linked transactions is a measurement.
+  if (parsed.pathname === '/ledger') {
+    const since =
+      config.ledger?.since ?? String(Math.floor((now - 30 * 24 * 3600 * 1000) / 1000));
+    try {
+      const body = await ledger({
+        payTo: config.payTo,
+        facilitator: config.facilitator.feePayer,
+        // The account that pays for our announcements and receipts, if this deployment
+        // has one. Without it the ledger reports costs as untracked, not as zero.
+        operatorId: config.pricing?.operatorId ?? config.receipts?.operatorId ?? null,
+        since,
+        fetchImpl,
+      });
+      return json(200, body);
+    } catch (err) {
+      // Same distinction as /receipts: "could not read" is not "nothing happened".
+      return json(502, { error: 'could not read the ledger', detail: err.message });
+    }
+  }
+
   // Discovery. Free and unthrottled for the same reason the quote is: a service nobody
   // can find without being told about it is not discoverable, and a directory crawler
   // that gets a 429 concludes we are down.
@@ -261,7 +286,7 @@ export async function handleRequest({
   if (parsed.pathname !== '/query') {
     return json(404, {
       error: 'not found',
-      endpoints: ['/query', '/schedule', '/receipts', '/health', DISCOVERY_PATH],
+      endpoints: ['/query', '/schedule', '/receipts', '/ledger', '/health', DISCOVERY_PATH],
     });
   }
 

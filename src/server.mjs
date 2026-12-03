@@ -239,6 +239,20 @@ function send(res, status, headers, body) {
   res.end(payload);
 }
 
+/**
+ * The start of the /ledger window, as epoch seconds. Absent = the handler's default (the
+ * last 30 days). An unparseable value stops the boot: a ledger silently read over the
+ * wrong window would report a profit for a period nobody asked about.
+ */
+export function ledgerSince(raw) {
+  if (raw === undefined || raw === '') return null;
+  const ms = /^\d{9,11}$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`TOLLGATE_LEDGER_SINCE must be an ISO date or epoch seconds, got ${JSON.stringify(raw)}`);
+  }
+  return String(Math.floor(ms / 1000));
+}
+
 /** Config from the environment. No secrets by construction — the server holds no key. */
 export function configFromEnv(env = process.env) {
   const payTo = env.TOLLGATE_PAY_TO;
@@ -340,6 +354,7 @@ export function configFromEnv(env = process.env) {
     receipts: topicId ? { topicId, operatorId, operatorKey } : null,
     token,
     pricing,
+    ledger: { since: ledgerSince(env.TOLLGATE_LEDGER_SINCE) },
   };
 }
 
