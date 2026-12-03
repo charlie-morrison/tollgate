@@ -1,0 +1,73 @@
+{
+  "what": "Live run of the pricing agent inside the gateway (local, 127.0.0.1:8413, testnet), real payments through Blocky402.",
+  "buyer": "0.0.10319277 (our own test account; windows labelled source=testnet-self-buyer)",
+  "payee": "0.0.10181166",
+  "facilitator": "https://api.testnet.blocky402.com (feePayer 0.0.7162784)",
+  "settlements": [
+    {
+      "tx": "0.0.7162784-1796324613-330873120",
+      "result": "SUCCESS",
+      "consensus": "1796324621.589689032",
+      "buyer": -220000,
+      "payee": 220000,
+      "memo": "x402 tollgate"
+    },
+    {
+      "tx": "0.0.7162784-1796324621-880425132",
+      "result": "SUCCESS",
+      "consensus": "1796324628.369609872",
+      "buyer": -220000,
+      "payee": 220000,
+      "memo": "x402 tollgate"
+    },
+    {
+      "tx": "0.0.7162784-1796324630-290888393",
+      "result": "SUCCESS",
+      "consensus": "1796324634.669753281",
+      "buyer": -220000,
+      "payee": 220000,
+      "memo": "x402 tollgate"
+    },
+    {
+      "tx": "0.0.7162784-1796324659-802422186",
+      "result": "SUCCESS",
+      "consensus": "1796324668.689653165",
+      "buyer": -242000,
+      "payee": 242000,
+      "memo": "x402 tollgate"
+    }
+  ],
+  "announcement": {
+    "topic": "0.0.11717518",
+    "sequence": 2,
+    "consensus_timestamp": "1796324644.019576554",
+    "payer": "0.0.10181137",
+    "message": {
+      "schema": "tollgate.price.v1",
+      "source": "testnet-self-buyer",
+      "epoch": 1,
+      "factorBps": 11000,
+      "previousEpoch": 0,
+      "previousFactorBps": 10000,
+      "effectiveAt": "2026-12-03T19:04:19.126Z",
+      "reason": "demand-high",
+      "window": {
+        "quotes": 3,
+        "paid": 3
+      },
+      "conversionBps": 10000,
+      "limits": {
+        "minFactorBps": 7000,
+        "maxFactorBps": 30000,
+        "maxStepBps": 1000,
+        "hiBps": 6000,
+        "loBps": 2000,
+        "minSample": 3
+      },
+      "policy": "tollgate src/pricing.mjs nextFactor"
+    },
+    "notice_left_s": 15.11,
+    "mirror_sha256": "14872cfff06b5757e20563e38db9fb4cc68107ec50bd4993ee990af41b09157c"
+  },
+  "outcome": "3 quotes / 3 paid at epoch 0 (220000 tinybar) -> agent announced epoch 1 (factor 11000) on HCS -> after effectiveAt the 4th payment settled at 242000 under epoch 1; /schedule showed epoch 0 still accepted until effectiveAt+120 s."
+}
