@@ -21,6 +21,9 @@ import { createServer } from 'node:http';
 
 import { handleRequest, ReplayGuard } from './handler.mjs';
 import { tokenFromEnv } from './hts.mjs';
+import { PriceBook } from './epochs.mjs';
+import { validateLimits } from './pricing.mjs';
+import { tick, hcsPublisher } from './pricing-agent.mjs';
 
 /** A per-IP token bucket. Refills continuously rather than in steps, so a caller at the limit is not punished for arriving on a boundary. */
 export class RateLimiter {
@@ -94,11 +97,59 @@ async function defaultServe(request) {
   return { account, source: 'hedera mirror node (public, keyless)', rows };
 }
 
+/**
+ * The pricing agent's loop: one tick per interval, never two at once.
+ *
+ * A tick that is still publishing when the next interval fires is not doubled up: two
+ * ticks reading the same window would both decide to move the price, and the second
+ * would be refused by the book as already pending, after spending a consensus fee to
+ * find that out. Every non-hold outcome is logged as one JSON line an operator can grep.
+ */
+export function pricingLoop({ book, pricing, publish, log = console, clock = Date.now }) {
+  let running = false;
+  async function tickOnce() {
+    if (running) return { action: 'skipped', reason: 'previous tick still running' };
+    running = true;
+    try {
+      const r = await tick({
+        book,
+        limits: pricing.limits,
+        clock,
+        publish,
+        noticeMs: pricing.noticeMs,
+      });
+      if (r.action !== 'hold') {
+        log.log(
+          `[tollgate] price ${r.action}: ${JSON.stringify({
+            epoch: r.epoch,
+            factorBps: r.factorBps ?? null,
+            effectiveAt: r.effectiveAt ?? null,
+            reason: r.reason ?? r.decision?.reason ?? null,
+            window: r.window,
+            sequenceNumber: r.receipt?.sequenceNumber ?? null,
+          })}`,
+        );
+      }
+      return r;
+    } catch (err) {
+      // Loud, and the loop goes on. A tick that throws has changed nothing it could not
+      // undo, except in the one case the agent itself reports as a change without a
+      // record ahead of it, which is exactly what this line is for.
+      log.error('[tollgate] price tick failed:', err.message);
+      return { action: 'error', reason: err.message };
+    } finally {
+      running = false;
+    }
+  }
+  return { tickOnce };
+}
+
 export function createTollgate({
   config,
   serve = defaultServe,
   replayGuard = new ReplayGuard(),
   rateLimiter = new RateLimiter(),
+  priceBook = config?.pricing ? new PriceBook({ graceMs: config.pricing.graceMs }) : null,
 } = {}) {
   const server = createServer(async (req, res) => {
     const origin = process.env.TOLLGATE_PUBLIC_ORIGIN || `http://${req.headers.host || 'localhost'}`;
@@ -135,6 +186,7 @@ export function createTollgate({
         config,
         replayGuard,
         serve,
+        priceBook,
       });
       send(res, result.status, result.headers, result.body);
     } catch (err) {
@@ -146,6 +198,21 @@ export function createTollgate({
 
   const sweeper = setInterval(() => rateLimiter.sweep(), 60_000);
   sweeper.unref();
+
+  if (config?.pricing && priceBook) {
+    const { tickOnce } = pricingLoop({
+      book: priceBook,
+      pricing: config.pricing,
+      publish: hcsPublisher({
+        topicId: config.pricing.topicId,
+        operatorId: config.pricing.operatorId,
+        operatorKey: config.pricing.operatorKey,
+      }),
+    });
+    const ticker = setInterval(tickOnce, config.pricing.intervalMs);
+    ticker.unref();
+    server.on('close', () => clearInterval(ticker));
+  }
 
   return server;
 }
@@ -201,8 +268,56 @@ export function configFromEnv(env = process.env) {
       'receipt writing needs BOTH HEDERA_OPERATOR_ID and HEDERA_OPERATOR_KEY, or neither',
     );
   }
-  if (operatorId && !topicId) {
-    throw new Error('receipt operator supplied without TOLLGATE_RECEIPT_TOPIC');
+  // The pricing agent is opt-in on the same terms. It needs the operator key because a
+  // price change is announced on HCS BEFORE it applies; a pricing agent with no way to
+  // announce would be a price that moves with no public record, so it is refused.
+  const priceTopicId = env.TOLLGATE_PRICE_TOPIC || null;
+  if (operatorId && !topicId && !priceTopicId) {
+    throw new Error(
+      'operator supplied without TOLLGATE_RECEIPT_TOPIC or TOLLGATE_PRICE_TOPIC: a key with no job',
+    );
+  }
+  let pricing = null;
+  if (priceTopicId) {
+    if (!operatorId) {
+      throw new Error(
+        'TOLLGATE_PRICE_TOPIC needs HEDERA_OPERATOR_ID and HEDERA_OPERATOR_KEY: ' +
+          'a price change must be announced before it applies',
+      );
+    }
+    const whole = (name, fallback) => {
+      const raw = env[name];
+      if (raw === undefined || raw === '') return fallback;
+      if (!/^\d+$/.test(raw)) {
+        throw new Error(`${name} must be a whole number, got ${JSON.stringify(raw)}`);
+      }
+      return Number(raw);
+    };
+    const limits = {};
+    for (const [name, key] of [
+      ['TOLLGATE_PRICE_MIN_BPS', 'minFactorBps'],
+      ['TOLLGATE_PRICE_MAX_BPS', 'maxFactorBps'],
+      ['TOLLGATE_PRICE_STEP_BPS', 'maxStepBps'],
+    ]) {
+      const v = whole(name, undefined);
+      if (v !== undefined) limits[key] = v;
+    }
+    pricing = {
+      topicId: priceTopicId,
+      operatorId,
+      operatorKey,
+      // Validated at boot: a floor below the settlement fee stops the process here, not
+      // on the first tick an hour later.
+      limits: { ...validateLimits(limits) },
+      intervalMs: whole('TOLLGATE_PRICE_INTERVAL_MS', 60_000),
+      noticeMs: whole('TOLLGATE_PRICE_NOTICE_MS', 30_000),
+      graceMs: whole('TOLLGATE_PRICE_GRACE_MS', 120_000),
+    };
+    if (pricing.intervalMs < 1_000 || pricing.noticeMs < 1_000) {
+      throw new Error(
+        'TOLLGATE_PRICE_INTERVAL_MS and TOLLGATE_PRICE_NOTICE_MS must be at least 1000',
+      );
+    }
   }
 
   // The HTS token rail is optional in the same way and for the same reason: absent means
@@ -214,6 +329,7 @@ export function configFromEnv(env = process.env) {
     facilitator: { url: facilitatorUrl, feePayer },
     receipts: topicId ? { topicId, operatorId, operatorKey } : null,
     token,
+    pricing,
   };
 }
 

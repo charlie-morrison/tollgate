@@ -190,7 +190,8 @@ export async function handleRequest({
       // about the single property the design is built on. Note what the key can and
       // cannot do: it signs receipts and pays their sub-cent fees, and is deliberately
       // not the payee, so it can never move revenue.
-      holdsPrivateKey: Boolean(config.receipts?.operatorKey),
+      // Either job puts a key in this process: filing receipts, or announcing prices.
+      holdsPrivateKey: Boolean(config.receipts?.operatorKey || config.pricing?.operatorKey),
       payTo: config.payTo,
       facilitator: config.facilitator.url,
       receipts: config.receipts?.topicId
@@ -198,6 +199,9 @@ export async function handleRequest({
         : null,
       schedule: publishedSchedule(pricing),
       ...(priceView ? { pricing: priceView } : {}),
+      ...(config.pricing?.topicId
+        ? { priceAnnouncements: { topicId: config.pricing.topicId, keylessToRead: true } }
+        : {}),
     });
   }
 
