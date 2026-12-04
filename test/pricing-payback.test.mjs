@@ -17,8 +17,8 @@ const at = (factorBps, quotes, paid, limits) =>
   nextFactor({ factorBps, window: { quotes, paid }, limits });
 
 test('the measured announcement cost is the dearer of the two real ones, rounded up', () => {
-  // 751,485 (message) + ~199,000 (record query) on 03.12; the default must not be below it.
-  assert.ok(COST >= 751_485 + 198_763);
+  // 751,485 (message) + 198,781 (record query) on 03.12; the default must not be below it.
+  assert.ok(COST >= 751_485 + 198_781);
   assert.equal(validateLimits({ announceCostTinybar: COST }).announceCostTinybar, COST);
 });
 

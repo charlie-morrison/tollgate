@@ -49,8 +49,8 @@ export const DEFAULT_LIMITS = Object.freeze({
 /**
  * The cost of one price announcement, measured on testnet on 2026-12-03 from the mirror:
  * the two ConsensusSubmitMessage fees were 734,474 and 751,485 tinybar, and each was
- * followed by a record query paid with a transfer of about 197,000 more. The dearer one
- * came to about 950,000; this rounds up, so that when the estimate is off, the agent
+ * followed by a record query paid with a transfer of 196,401 and 198,781. The dearer one
+ * came to 950,266; this rounds up, so that when the estimate is off, the agent
  * holds a price it could have moved rather than pays for a change that does not pay back.
  */
 export const MEASURED_ANNOUNCE_COST = Object.freeze({

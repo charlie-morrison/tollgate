@@ -122,24 +122,100 @@ export function costLines(transactions, { operatorId }) {
   return out;
 }
 
+/**
+ * Price announcements read back from the price topic (tollgate.price.v1), each with what
+ * it cost: the operator's cost line for the same consensus timestamp. The record query
+ * that follows an announcement is a separate transfer and stays under query-payment,
+ * since nothing on the ledger ties it to one message; we do not guess.
+ *
+ * Epoch numbers are not used to group anything: they restart with each gateway process,
+ * so two runs can both announce "epoch 1". Sequence number and consensus time are unique.
+ */
+export function announcementLines(messages, { topicId, costs = [] }) {
+  if (!topicId) throw new LedgerError('announcementLines needs topicId');
+  const costAt = new Map(costs.filter((c) => c.kind === 'hcs-message').map((c) => [c.at, c.amount]));
+  const out = [];
+  for (const m of messages) {
+    let body;
+    try {
+      body = JSON.parse(Buffer.from(m.message ?? '', 'base64').toString('utf8'));
+    } catch {
+      throw new LedgerError(`price topic ${topicId} message ${m.sequence_number} is not JSON`);
+    }
+    if (body?.schema !== 'tollgate.price.v1') {
+      throw new LedgerError(`price topic ${topicId} message ${m.sequence_number} is not tollgate.price.v1`);
+    }
+    const cost = costAt.get(m.consensus_timestamp);
+    out.push({
+      at: m.consensus_timestamp,
+      sequence: m.sequence_number,
+      link: `${HASHSCAN}${m.consensus_timestamp}`,
+      source: body.source ?? null,
+      factorBps: body.factorBps,
+      previousFactorBps: body.previousFactorBps,
+      effectiveAt: body.effectiveAt,
+      reason: body.reason,
+      window: body.window,
+      // Absent before 2026-12-04, when the policy started weighing a change against
+      // what announcing it costs.
+      paybackTinybar: body.paybackTinybar ?? null,
+      // null = no cost line of ours at that instant (costs untracked, or outside the window).
+      cost: cost ?? null,
+    });
+  }
+  return out;
+}
+
+/** Revenue grouped by the amount actually paid: a measured price point, not an inferred epoch. */
+function byAmount(revenue) {
+  const groups = new Map();
+  for (const l of revenue) {
+    const k = l.amount.toString();
+    const g = groups.get(k) ?? { settlements: 0, tinybar: 0n };
+    g.settlements += 1;
+    g.tinybar += l.amount;
+    groups.set(k, g);
+  }
+  return Object.fromEntries(
+    [...groups.entries()]
+      .sort((x, y) => (BigInt(x[0]) < BigInt(y[0]) ? -1 : 1))
+      .map(([k, g]) => [k, { settlements: g.settlements, tinybar: g.tinybar.toString() }]),
+  );
+}
+
 const sum = (lines) => lines.reduce((a, l) => a + l.amount, 0n);
 const str = (lines) => lines.map((l) => ({ ...l, amount: l.amount.toString() }));
 
 /** The profit and loss over a window, with every line that produced it. */
-export function summarize({ revenue, costs }) {
+export function summarize({ revenue, costs, announcements = null }) {
   const byKind = {};
   for (const l of costs) byKind[l.kind] = (byKind[l.kind] ?? 0n) + l.amount;
   const revenueTinybar = sum(revenue);
   const costTinybar = sum(costs);
   return {
     currency: 'tinybar',
-    revenue: { tinybar: revenueTinybar.toString(), settlements: revenue.length },
+    revenue: {
+      tinybar: revenueTinybar.toString(),
+      settlements: revenue.length,
+      byAmount: byAmount(revenue),
+    },
     costs: {
       tinybar: costTinybar.toString(),
       transactions: costs.length,
       byKind: Object.fromEntries(Object.entries(byKind).map(([k, v]) => [k, v.toString()])),
     },
     net: (revenueTinybar - costTinybar).toString(),
+    ...(announcements
+      ? {
+          priceAnnouncements: {
+            count: announcements.length,
+            costTinybar: announcements
+              .reduce((a, l) => a + (l.cost ?? 0n), 0n)
+              .toString(),
+            lines: announcements.map((l) => ({ ...l, cost: l.cost === null ? null : l.cost.toString() })),
+          },
+        }
+      : {}),
     lines: { revenue: str(revenue), costs: str(costs) },
   };
 }
@@ -166,22 +242,56 @@ export async function fetchTransactions(
   return all;
 }
 
+/** Fetch every message on a topic since `since` (seconds), oldest first. Same paging rules. */
+export async function fetchTopicMessages(
+  topicId,
+  { since, mirror = MIRROR_TESTNET, fetchImpl = fetch, maxPages = 10, timeoutMs = 10_000 },
+) {
+  let next = `/api/v1/topics/${encodeURIComponent(topicId)}/messages` +
+    `?timestamp=gte:${since}&limit=100&order=asc`;
+  const all = [];
+  for (let page = 0; next; page++) {
+    if (page >= maxPages) {
+      throw new LedgerError(`more than ${maxPages} pages for topic ${topicId}; narrow the window`);
+    }
+    const res = await fetchImpl(`${mirror}${next}`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new LedgerError(`mirror returned ${res.status} for topic ${topicId}`);
+    const body = await res.json();
+    all.push(...(body.messages ?? []));
+    next = body.links?.next ?? null;
+  }
+  return all;
+}
+
 /**
  * The whole ledger for one deployment.
  *
  * Without an operator there is nothing of ours that costs money on the ledger, and the
  * result says so explicitly rather than reporting zero costs as if they were measured.
  */
-export async function readLedger({ payTo, facilitator, operatorId = null, since, mirror, fetchImpl }) {
+export async function readLedger({
+  payTo,
+  facilitator,
+  operatorId = null,
+  priceTopicId = null,
+  since,
+  mirror,
+  fetchImpl,
+}) {
   if (!/^\d{9,11}(\.\d{1,9})?$/.test(String(since))) {
     throw new LedgerError(`since must be epoch seconds, got ${JSON.stringify(since)}`);
   }
   const opts = { since, mirror, fetchImpl };
   const payeeTxs = await fetchTransactions(payTo, opts);
   const operatorTxs = operatorId ? await fetchTransactions(operatorId, opts) : [];
+  const costs = operatorId ? costLines(operatorTxs, { operatorId }) : [];
+  const announcements = priceTopicId
+    ? announcementLines(await fetchTopicMessages(priceTopicId, opts), { topicId: priceTopicId, costs })
+    : null;
   const ledger = summarize({
     revenue: revenueLines(payeeTxs, { payTo, facilitator }),
-    costs: operatorId ? costLines(operatorTxs, { operatorId }) : [],
+    costs,
+    announcements,
   });
   const base = mirror ?? MIRROR_TESTNET;
   return {
@@ -195,6 +305,9 @@ export async function readLedger({ payTo, facilitator, operatorId = null, since,
       `${base}/api/v1/transactions?account.id=${payTo}&timestamp=gte:${since}&order=asc`,
       ...(operatorId
         ? [`${base}/api/v1/transactions?account.id=${operatorId}&timestamp=gte:${since}&order=asc`]
+        : []),
+      ...(priceTopicId
+        ? [`${base}/api/v1/topics/${priceTopicId}/messages?timestamp=gte:${since}&order=asc`]
         : []),
     ],
   };

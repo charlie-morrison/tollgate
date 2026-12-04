@@ -243,6 +243,9 @@ export async function handleRequest({
         // The account that pays for our announcements and receipts, if this deployment
         // has one. Without it the ledger reports costs as untracked, not as zero.
         operatorId: config.pricing?.operatorId ?? config.receipts?.operatorId ?? null,
+        // With a pricing agent, every price change it announced is on the ledger too,
+        // next to what announcing it cost.
+        priceTopicId: config.pricing?.topicId ?? null,
         since,
         fetchImpl,
       });
