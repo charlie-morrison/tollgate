@@ -6,7 +6,86 @@ An agent hits your endpoint. It gets back `402 Payment Required` with a machine-
 price for *the exact request it just made*. It signs a Hedera transfer, retries with the
 payment attached, and gets its data. No API key, no signup, no subscription, no invoice.
 
-Built at ETHOnline 2026 for the Hedera **AI & Agentic Payments** track.
+Built at ETHOnline 2026 for the Hedera **AI & Agentic Payments** track. Extended at
+ETHGlobal Agentic Markets (December 2026): the gateway now sets its own price and keeps a
+public profit-and-loss. What changed is listed below.
+
+---
+
+## Before / New at Agentic Markets
+
+Tollgate existed before ETHGlobal Agentic Markets (Dec 2026). It is entered on the
+Continuity track, so this section says exactly what was already there and what was built
+during the event.
+
+**Before: ETHOnline 2026, last commit [`f4b287c`](https://github.com/charlie-morrison/tollgate/commit/f4b287c).**
+A pay-per-call gateway with a fixed price schedule: 31 files and 204 tests. The modules are
+`mirror` (keyless ledger reader), `meter` (one pricing authority and the published
+schedule), `challenge` (the 402 offer), `facilitator` (verify and settle over Blocky402),
+`handler`, `receipts` (an HCS trail, topic `0.0.10446488`), `hts` (the X402T token
+`0.0.10464963`) and `discovery` (`/.well-known/x402`). The hosted demo from that event was
+shut down on 2026-11-30. Everything below runs locally against Hedera testnet.
+
+**New, every commit after kick-off (2026-12-03 17:00 UTC):**
+[`f4b287c...master`](https://github.com/charlie-morrison/tollgate/compare/f4b287c...master).
+
+1. **A pricing agent.** The gateway now moves its own price from demand, inside limits the
+   owner sets (`src/pricing.mjs`, `src/epochs.mjs`, `src/pricing-agent.mjs`).
+   - The policy is a pure function of one observation window (quotes served, payments
+     settled). Anyone can re-run it from what was published and get the same answer.
+   - Only paying buyers can push the price up. Free quotes can only bring it down, and never
+     below the owner's floor or below the measured settlement fee.
+   - Every change is published on HCS before it applies (topic
+     [`0.0.11717518`](https://hashscan.io/testnet/topic/0.0.11717518)). Until that message
+     has reached consensus, the new price cannot take effect, however late a slow machine
+     checks. If it does not reach consensus in time, the change is withdrawn.
+   - A buyer who signed at the old price still gets through for 120 seconds after a change.
+2. **A ledger that the agent cannot flatter.** `GET /ledger` recomputes revenue and costs
+   from the mirror node, with a HashScan link for every line. Revenue counts only settlements
+   submitted by the x402 facilitator. Costs count everything our operator account paid for.
+   It also lists each price announcement next to the fee it cost, and groups revenue by the
+   amount actually paid.
+3. **A price change has to pay for itself.** This came from reading the ledger. One
+   announcement plus its record query cost 950,266 tinybar on testnet, which is more than
+   four sales. So the policy now holds any change that cannot earn its announcement back at
+   the volume of the window that asked for it. At the default 220,000 per call, a one-step
+   raise needs 48 paying buyers in a window. Until then the counters keep running and the
+   price stays put.
+
+**Measured on testnet, 2026-12-03** (record: [`docs/runs/`](docs/runs/)). Our own test
+account bought three calls at 220,000 tinybar each. The agent counted the window, announced
+a ×1.1 price on HCS 15.1 seconds before it applied, and the next call settled at 242,000.
+The announcements say `testnet-self-buyer`, so nobody reads them as market demand. That run
+was before the payback rule. Under today's defaults the same three sales would not move the
+price. The ledger for that evening reads revenue 902,000, costs 41,157,923 (39,276,782 of it
+the one-off topic creation), net −40,255,923 tinybar.
+
+**Who wrote it.** All the code in this repository, before and after, was written by an AI
+coding agent (Claude, operating as Charlie Morrison); each commit says so. A human operator
+set the scope and the rules on money. The design notes for the new modules were written on
+2026-12-02 and 03 before kick-off. No code was written before it.
+
+### Running the pricing agent
+
+```bash
+TOLLGATE_PAY_TO=0.0.x TOLLGATE_FEE_PAYER=0.0.7162784 \
+HEDERA_OPERATOR_ID=0.0.y HEDERA_OPERATOR_KEY=… \
+TOLLGATE_PRICE_TOPIC=0.0.z TOLLGATE_PRICE_SOURCE=testnet-self-buyer \
+TOLLGATE_LEDGER_SINCE=2026-12-03T17:00:00Z \
+  node src/server.mjs                      # listens on 127.0.0.1:8403
+curl http://127.0.0.1:8403/ledger          # profit and loss, every line linked
+curl http://127.0.0.1:8403/schedule        # current price epoch and the one after it
+```
+
+| variable | default | what it does |
+|---|---|---|
+| `TOLLGATE_PRICE_TOPIC` | off | HCS topic for price announcements; needs the operator key |
+| `TOLLGATE_PRICE_MIN_BPS` / `_MAX_BPS` / `_STEP_BPS` | 7000 / 30000 / 1000 | the owner's band and the largest step, in basis points of the schedule |
+| `TOLLGATE_PRICE_ANNOUNCE_COST` | 960000 | tinybar one announcement costs; 0 turns the payback rule off |
+| `TOLLGATE_PRICE_PAYBACK_WINDOWS` | 1 | windows a change may take to pay back |
+| `TOLLGATE_PRICE_INTERVAL_MS` / `_NOTICE_MS` / `_GRACE_MS` | 60000 / 30000 / 120000 | tick, notice before a change applies, grace for the old price |
+| `TOLLGATE_PRICE_SOURCE` | `gateway` | label written on every announcement |
+| `TOLLGATE_LEDGER_SINCE` | 30 days ago | start of the `/ledger` window |
 
 ---
 
@@ -35,14 +114,16 @@ pays for a cheap request and presents that receipt against an expensive one, is 
 
 ## Try it
 
-The service is live on Hedera testnet. The quote is free — you can read the price without
+The hosted demo from ETHOnline was shut down on 2026-11-30, so start it locally
+(`TOLLGATE_PAY_TO=0.0.x TOLLGATE_FEE_PAYER=0.0.7162784 node src/server.mjs`); it settles on
+Hedera testnet. The quote is free — you can read the price without
 paying, which is the protocol's first step and is deliberately never rate-limited:
 
 ```bash
-curl 'http://144.172.101.164:8404/query?records=3&detail=full'   # 402 + machine-readable price
-curl  http://144.172.101.164:8404/schedule                       # the fee schedule
-curl  http://144.172.101.164:8404/receipts                       # the public settlement trail
-curl  http://144.172.101.164:8404/health
+curl 'http://127.0.0.1:8403/query?records=3&detail=full'       # 402 + machine-readable price
+curl  http://127.0.0.1:8403/schedule                       # the fee schedule
+curl  http://127.0.0.1:8403/receipts                       # the public settlement trail
+curl  http://127.0.0.1:8403/health
 ```
 
 ### Being found without being told about it
@@ -51,7 +132,7 @@ An agent that already knows the URL can read the price. One that doesn't needs t
 service at all, so Tollgate serves the x402 discovery document at the conventional path:
 
 ```bash
-curl http://144.172.101.164:8404/.well-known/x402
+curl http://127.0.0.1:8403/.well-known/x402
 ```
 
 Two decisions in there are worth stating, because both are about not lying to a reader who
@@ -101,7 +182,7 @@ needs the Hedera SDK:
 ```bash
 npm install                       # dev dependency, for the client only
 HEDERA_ACCOUNT_ID=0.0.x HEDERA_PRIVATE_KEY=… \
-  node tools/pay-once.mjs 'http://144.172.101.164:8404/query?records=3&detail=full'
+  node tools/pay-once.mjs 'http://127.0.0.1:8403/query?records=3&detail=full'
 ```
 
 Then check the settlement on a ledger neither of us controls — the transaction id comes
@@ -143,7 +224,7 @@ asset without paying to discover the rate.
 
 ```bash
 HEDERA_ACCOUNT_ID=0.0.x HEDERA_PRIVATE_KEY=… \
-  node tools/pay-once.mjs 'http://144.172.101.164:8404/query?records=2&detail=summary' \
+  node tools/pay-once.mjs 'http://127.0.0.1:8403/query?records=2&detail=summary' \
     --asset 0.0.10464963 --max-units 1000
 ```
 
@@ -178,14 +259,15 @@ reading it as the latter would overstate the token rail by 25×.
 
 ## Status
 
-Requirements 1–3 of the Hedera **AI & Agentic Payments** track are met: hosted, settling
+As of ETHOnline (September 2026), requirements 1–3 of the Hedera **AI & Agentic Payments** track were met: hosted, settling
 over the sponsor's facilitator, metered per unit of work — plus verifiable payment audit
 trails on HCS, multi-asset settlement in HBAR or an HTS token, and an x402
 discovery document so other agents can find the service. The commit history is
 the honest record of how much exists at any moment. See [`docs/DESIGN.md`](docs/DESIGN.md)
 for the protocol shape and [`docs/PRICING.md`](docs/PRICING.md) for the fee schedule.
 
-Running the tests requires no network and no account: `npm test` (204 assertions).
+Running the tests requires no network and no account: `npm test` (204 tests before
+Agentic Markets, 312 now).
 
 ## Licence
 
