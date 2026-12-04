@@ -1,0 +1,151 @@
+{
+ "what": "Live testnet check that the gateway learns what a price announcement costs from its own ledger on the mirror (local 127.0.0.1:8413).",
+ "when": "2026-12-04 16:42-16:49 UTC",
+ "buyer": "0.0.10319277 (our own test account; announcements carry source=testnet-self-buyer)",
+ "gateway_settings": {
+  "TOLLGATE_PRICE_ANNOUNCE_COST": "1 (rule on, figure near zero, so the first raise goes out and the loop has something to learn from)",
+  "TOLLGATE_PRICE_INTERVAL_MS": 15000,
+  "TOLLGATE_PRICE_NOTICE_MS": 30000
+ },
+ "attempt_1_discarded": {
+  "what": "first version read the record-query cost from the SDK (TransactionRecordQuery.getCost)",
+  "result": "announcement seq 6 went out; the SDK reported 883366 + 19 = 883385. The mirror shows the record query paid with a 208,202 tinybar transfer: getCost excludes the transfer that pays for the query. Design changed to read the mirror, as /ledger does; that version is the one committed."
+ },
+ "attempt_2": {
+  "announcement": {
+   "sequence": 7,
+   "factorBps": 11000,
+   "effectiveAt": "2026-12-04T16:47:33.202Z",
+   "window": {
+    "quotes": 3,
+    "paid": 3
+   }
+  },
+  "learnt": "announcement cost read from the mirror: 883366 + 208202 = 1091568 tinybar (HCS message + record-query payment), replacing 1",
+  "buys_before": [
+   {
+    "call": 1,
+    "quoted": "220000",
+    "factorBps": 10000,
+    "announcement": "base schedule, none needed",
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402794.142336400",
+    "pricedUnder": {
+     "epoch": 0,
+     "factorBps": 10000
+    },
+    "verified": true,
+    "consensusAt": "1796402800.417129485",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402794-142336400"
+   },
+   {
+    "call": 2,
+    "quoted": "220000",
+    "factorBps": 10000,
+    "announcement": "base schedule, none needed",
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402799.582102186",
+    "pricedUnder": {
+     "epoch": 0,
+     "factorBps": 10000
+    },
+    "verified": true,
+    "consensusAt": "1796402808.037036104",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402799-582102186"
+   },
+   {
+    "call": 3,
+    "quoted": "220000",
+    "factorBps": 10000,
+    "announcement": "base schedule, none needed",
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402808.531915928",
+    "pricedUnder": {
+     "epoch": 0,
+     "factorBps": 10000
+    },
+    "verified": true,
+    "consensusAt": "1796402813.197045104",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402808-531915928"
+   }
+  ],
+  "buys_after": [
+   {
+    "call": 1,
+    "quoted": "242000",
+    "factorBps": 11000,
+    "announcement": {
+     "topic": "0.0.11717518",
+     "sequence": 7,
+     "consensusAt": "1796402829.067398199"
+    },
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402853.656003173",
+    "pricedUnder": {
+     "epoch": 1,
+     "factorBps": 11000
+    },
+    "verified": true,
+    "consensusAt": "1796402859.962182620",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402853-656003173"
+   },
+   {
+    "call": 2,
+    "quoted": "242000",
+    "factorBps": 11000,
+    "announcement": {
+     "topic": "0.0.11717518",
+     "sequence": 7,
+     "consensusAt": "1796402829.067398199"
+    },
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402858.582323888",
+    "pricedUnder": {
+     "epoch": 1,
+     "factorBps": 11000
+    },
+    "verified": true,
+    "consensusAt": "1796402867.282202682",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402858-582323888"
+   },
+   {
+    "call": 3,
+    "quoted": "242000",
+    "factorBps": 11000,
+    "announcement": {
+     "topic": "0.0.11717518",
+     "sequence": 7,
+     "consensusAt": "1796402829.067398199"
+    },
+    "plan": {
+     "action": "buy",
+     "reason": "no-change-announced"
+    },
+    "transaction": "0.0.7162784@1796402865.128075783",
+    "pricedUnder": {
+     "epoch": 1,
+     "factorBps": 11000
+    },
+    "verified": true,
+    "consensusAt": "1796402874.482366373",
+    "mirror": "https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796402865-128075783"
+   }
+  ],
+  "then": "3 quotes / 3 paid under epoch 1 asked for a raise to 12,000 worth 3 x 20,000 = 60,000 per window: held for two ticks (no announcement), since 60,000 < 1,091,568. /schedule next = null at 16:48:39Z."
+ }
+}

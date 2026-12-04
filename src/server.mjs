@@ -24,6 +24,7 @@ import { tokenFromEnv } from './hts.mjs';
 import { PriceBook } from './epochs.mjs';
 import { MEASURED_ANNOUNCE_COST, validateLimits } from './pricing.mjs';
 import { tick, hcsPublisher } from './pricing-agent.mjs';
+import { costLines, fetchTransactions } from './ledger.mjs';
 
 /** A per-IP token bucket. Refills continuously rather than in steps, so a caller at the limit is not punished for arriving on a boundary. */
 export class RateLimiter {
@@ -105,20 +106,76 @@ async function defaultServe(request) {
  * would be refused by the book as already pending, after spending a consensus fee to
  * find that out. Every non-hold outcome is logged as one JSON line an operator can grep.
  */
-export function pricingLoop({ book, pricing, publish, log = console, clock = Date.now }) {
+export function pricingLoop({ book, pricing, publish, readCosts = null, log = console, clock = Date.now }) {
   let running = false;
+  // The announcement cost the payback rule uses. It starts at the configured figure and
+  // only ever rises to what the ledger shows an announcement of ours cost: fees are fixed
+  // in USD, so their tinybar price follows the HBAR rate, and a stale figure would let the
+  // agent announce changes that do not pay back. It never falls (holding more is the safe
+  // error), and an owner who set 0 switched the rule off on purpose, so 0 stays 0.
+  //
+  // The figure is read from the mirror, like /ledger: the HCS message at the announcement's
+  // consensus time plus the record-query payment our operator made right after it. The SDK
+  // cannot give the second one (its query cost excludes the transfer that pays for it:
+  // 19 vs 208,202 tinybar measured on 2026-12-04), so it is not taken from there.
+  let limits = { ...pricing.limits };
+  let toLearn = null; // { consensusAt (ms), tries }
+  async function learnCost() {
+    if (!toLearn || !readCosts) return;
+    if (!(limits.announceCostTinybar > 0)) {
+      toLearn = null;
+      return;
+    }
+    const at = toLearn.consensusAt;
+    let lines;
+    try {
+      lines = await readCosts(Math.floor(at / 1000) - 1);
+    } catch (err) {
+      lines = null;
+      log.error('[tollgate] could not read our announcement cost from the mirror:', err.message);
+    }
+    const ms = (ts) => {
+      const [sec, nanos = '0'] = String(ts).split('.');
+      return Number(sec) * 1000 + Math.floor(Number(nanos.padEnd(9, '0').slice(0, 9)) / 1e6);
+    };
+    const msg = (lines ?? []).find((l) => l.kind === 'hcs-message' && Math.abs(ms(l.at) - at) <= 1);
+    const query = msg
+      ? (lines ?? []).find((l) => l.kind === 'query-payment' && ms(l.at) > at && ms(l.at) - at < 30_000)
+      : null;
+    if (!msg || !query) {
+      toLearn.tries += 1;
+      if (toLearn.tries >= 5) {
+        log.error(`[tollgate] announcement cost at ${new Date(at).toISOString()} not found on the mirror; not learnt`);
+        toLearn = null;
+      }
+      return;
+    }
+    toLearn = null;
+    const measured = Number(BigInt(msg.amount) + BigInt(query.amount));
+    if (measured > limits.announceCostTinybar) {
+      log.log(
+        `[tollgate] announcement cost read from the mirror: ${msg.amount} + ${query.amount} = ${measured} tinybar, ` +
+          `above the ${limits.announceCostTinybar} in use; the payback rule uses ${measured} from now on`,
+      );
+      limits = { ...limits, announceCostTinybar: measured };
+    }
+  }
   async function tickOnce() {
     if (running) return { action: 'skipped', reason: 'previous tick still running' };
     running = true;
     try {
+      await learnCost();
       const r = await tick({
         book,
-        limits: pricing.limits,
+        limits,
         clock,
         publish,
         noticeMs: pricing.noticeMs,
         source: pricing.source,
       });
+      if (r.action === 'announced' && Number.isSafeInteger(r.receipt?.consensusAt)) {
+        toLearn = { consensusAt: r.receipt.consensusAt, tries: 0 };
+      }
       if (r.action !== 'hold') {
         log.log(
           `[tollgate] price ${r.action}: ${JSON.stringify({
@@ -142,7 +199,7 @@ export function pricingLoop({ book, pricing, publish, log = console, clock = Dat
       running = false;
     }
   }
-  return { tickOnce };
+  return { tickOnce, limits: () => ({ ...limits }) };
 }
 
 export function createTollgate({
@@ -209,6 +266,10 @@ export function createTollgate({
         operatorId: config.pricing.operatorId,
         operatorKey: config.pricing.operatorKey,
       }),
+      readCosts: async (since) =>
+        costLines(await fetchTransactions(config.pricing.operatorId, { since: String(since) }), {
+          operatorId: config.pricing.operatorId,
+        }),
     });
     const ticker = setInterval(tickOnce, config.pricing.intervalMs);
     ticker.unref();
