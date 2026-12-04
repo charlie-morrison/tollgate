@@ -22,7 +22,7 @@ import { createServer } from 'node:http';
 import { handleRequest, ReplayGuard } from './handler.mjs';
 import { tokenFromEnv } from './hts.mjs';
 import { PriceBook } from './epochs.mjs';
-import { validateLimits } from './pricing.mjs';
+import { MEASURED_ANNOUNCE_COST, validateLimits } from './pricing.mjs';
 import { tick, hcsPublisher } from './pricing-agent.mjs';
 
 /** A per-IP token bucket. Refills continuously rather than in steps, so a caller at the limit is not punished for arriving on a boundary. */
@@ -308,11 +308,16 @@ export function configFromEnv(env = process.env) {
       }
       return Number(raw);
     };
-    const limits = {};
+    // A price change costs an HCS message. The gateway knows that cost, so unless the
+    // owner names another figure it holds back any change that cannot pay for its own
+    // announcement (pricing.mjs paybackTinybar). 0 switches the hold off, on purpose.
+    const limits = { announceCostTinybar: MEASURED_ANNOUNCE_COST.tinybar };
     for (const [name, key] of [
       ['TOLLGATE_PRICE_MIN_BPS', 'minFactorBps'],
       ['TOLLGATE_PRICE_MAX_BPS', 'maxFactorBps'],
       ['TOLLGATE_PRICE_STEP_BPS', 'maxStepBps'],
+      ['TOLLGATE_PRICE_ANNOUNCE_COST', 'announceCostTinybar'],
+      ['TOLLGATE_PRICE_PAYBACK_WINDOWS', 'paybackWindows'],
     ]) {
       const v = whole(name, undefined);
       if (v !== undefined) limits[key] = v;

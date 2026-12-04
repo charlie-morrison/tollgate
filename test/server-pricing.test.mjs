@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { configFromEnv, createTollgate, pricingLoop } from '../src/server.mjs';
 import { handleRequest, ReplayGuard } from '../src/handler.mjs';
 import { PriceBook } from '../src/epochs.mjs';
-import { DEFAULT_LIMITS } from '../src/pricing.mjs';
+import { DEFAULT_LIMITS, MEASURED_ANNOUNCE_COST } from '../src/pricing.mjs';
 
 const BASE = { TOLLGATE_PAY_TO: '0.0.7', TOLLGATE_FEE_PAYER: '0.0.9' };
 const OP = { HEDERA_OPERATOR_ID: '0.0.5', HEDERA_OPERATOR_KEY: 'k'.repeat(64) };
@@ -29,7 +29,10 @@ test('pricing alone is a valid job for the operator, with safe defaults', () => 
   const cfg = configFromEnv(PRICED);
   assert.equal(cfg.receipts, null, 'pricing does not switch receipt writing on');
   assert.equal(cfg.pricing.topicId, '0.0.11717518');
-  assert.deepEqual(cfg.pricing.limits, { ...DEFAULT_LIMITS });
+  assert.deepEqual(cfg.pricing.limits, {
+    ...DEFAULT_LIMITS,
+    announceCostTinybar: MEASURED_ANNOUNCE_COST.tinybar, // the gateway knows what saying it costs
+  });
   assert.equal(cfg.pricing.intervalMs, 60_000);
   assert.equal(cfg.pricing.noticeMs, 30_000);
   assert.equal(cfg.pricing.graceMs, 120_000);
@@ -93,10 +96,11 @@ function quietLog() {
   return { lines, log: (...a) => lines.log.push(a.join(' ')), error: (...a) => lines.error.push(a.join(' ')) };
 }
 
+/** 50 quotes, 48 paid: enough that a one-step raise pays for its announcement (48 x 20,000). */
 function busyBook(at) {
   const book = new PriceBook();
-  for (let i = 0; i < 5; i++) book.recordQuote(0, at);
-  for (let i = 0; i < 4; i++) book.recordPaid(0, at);
+  for (let i = 0; i < 50; i++) book.recordQuote(0, at);
+  for (let i = 0; i < 48; i++) book.recordPaid(0, at);
   return book;
 }
 
@@ -154,4 +158,38 @@ test('a server with pricing configured quotes from its price book', async () => 
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('the announcement cost comes from the environment, and 0 is an explicit choice', async () => {
+  assert.equal(
+    configFromEnv({ ...PRICED, TOLLGATE_PRICE_ANNOUNCE_COST: '1200000' }).pricing.limits.announceCostTinybar,
+    1_200_000,
+  );
+  assert.equal(configFromEnv({ ...PRICED, TOLLGATE_PRICE_PAYBACK_WINDOWS: '3' }).pricing.limits.paybackWindows, 3);
+  assert.throws(() => configFromEnv({ ...PRICED, TOLLGATE_PRICE_PAYBACK_WINDOWS: '0' }), /paybackWindows/);
+  assert.throws(() => configFromEnv({ ...PRICED, TOLLGATE_PRICE_ANNOUNCE_COST: '9.5e5' }), /whole number/);
+
+  // The 03.12 testnet window (3 quotes, 3 paid) under the default gateway: held, not said.
+  const at = Date.UTC(2026, 11, 4, 16);
+  const book = new PriceBook();
+  for (let i = 0; i < 3; i++) {
+    book.recordQuote(0, at);
+    book.recordPaid(0, at);
+  }
+  const sent = [];
+  const publish = async (m) => {
+    sent.push(m);
+    return { sequenceNumber: 1, consensusAt: at + 1_000 };
+  };
+  const held = pricingLoop({ book, pricing: configFromEnv(PRICED).pricing, publish, log: quietLog(), clock: () => at });
+  const r = await held.tickOnce();
+  assert.equal(r.action, 'hold');
+  assert.equal(r.reason, 'payback');
+  assert.equal(sent.length, 0);
+
+  // The same window with the hold switched off is announced, as it was on 03.12.
+  const off = configFromEnv({ ...PRICED, TOLLGATE_PRICE_ANNOUNCE_COST: '0' }).pricing;
+  const said = pricingLoop({ book, pricing: off, publish, log: quietLog(), clock: () => at });
+  assert.equal((await said.tickOnce()).action, 'announced');
+  assert.equal(sent.length, 1);
 });
