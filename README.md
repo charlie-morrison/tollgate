@@ -52,7 +52,10 @@ shut down on 2026-11-30. Everything below runs locally against Hedera testnet.
    1,200,000 tinybar: on 04.12 the same announcement cost 1,091,568, because Hedera fees
    are fixed in dollars and the HBAR rate moved, so the first default (960,000) had
    stopped covering it. At 220,000 per call a one-step raise now needs 60 paying buyers in
-   a window. Until then the counters keep running and the price stays put.
+   a window. Until then the counters keep running and the price stays put. After each
+   announcement the gateway also reads what it actually cost from its own transactions on
+   the mirror (the HCS message plus the record-query payment after it) and raises the figure
+   it uses if reality was dearer. It never lowers it, and an owner who set 0 keeps 0.
 4. **A buyer agent that checks the seller** (`src/buyer.mjs`, `tools/buyer-agent.mjs`). It
    finds the gateway from `/.well-known/x402`, which now lists the price topic, and before
    it signs anything it refuses:
@@ -85,6 +88,13 @@ nothing. It made 8 settlements, and each one checked out on the mirror. The wind
 triggered the cut (3 quotes, 0 paid) came from the tool's own first attempt, which failed
 before paying because of a bug, since fixed.
 
+**Measured on testnet, 2026-12-04, the gateway learning its own cost** (record:
+[`docs/runs/learn-announcement-cost-testnet-20261204.json`](docs/runs/learn-announcement-cost-testnet-20261204.json)).
+After announcement 7 it read 883,366 + 208,202 = 1,091,568 tinybar from the mirror. The
+next raise, worth 60,000 per window, was then held. A first version took the record-query
+cost from the SDK. The SDK reported 19 tinybar, because it leaves out the transfer that pays
+for the query, so that version was dropped.
+
 **Who wrote it.** All the code in this repository, before and after, was written by an AI
 coding agent (Claude, operating as Charlie Morrison); each commit says so. A human operator
 set the scope and the rules on money. The design notes for the new modules were written on
@@ -109,7 +119,7 @@ HEDERA_ACCOUNT_ID=0.0.b HEDERA_PRIVATE_KEY=… \
 |---|---|---|
 | `TOLLGATE_PRICE_TOPIC` | off | HCS topic for price announcements; needs the operator key |
 | `TOLLGATE_PRICE_MIN_BPS` / `_MAX_BPS` / `_STEP_BPS` | 7000 / 30000 / 1000 | the owner's band and the largest step, in basis points of the schedule |
-| `TOLLGATE_PRICE_ANNOUNCE_COST` | 1200000 | tinybar one announcement costs; 0 turns the payback rule off. Fees are fixed in USD, so check this against your ledger when the HBAR rate moves |
+| `TOLLGATE_PRICE_ANNOUNCE_COST` | 1200000 | tinybar one announcement costs; 0 turns the payback rule off. Fees are fixed in USD, so the gateway raises this to what its own announcements cost on the mirror |
 | `TOLLGATE_PRICE_PAYBACK_WINDOWS` | 1 | windows a change may take to pay back |
 | `TOLLGATE_PRICE_INTERVAL_MS` / `_NOTICE_MS` / `_GRACE_MS` | 60000 / 30000 / 120000 | tick, notice before a change applies, grace for the old price |
 | `TOLLGATE_PRICE_SOURCE` | `gateway` | label written on every announcement |
