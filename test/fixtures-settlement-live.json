@@ -1,0 +1,33 @@
+{
+ "source": "GET https://testnet.mirrornode.hedera.com/api/v1/transactions/0.0.7162784-1796324659-802422186 on 2026-12-04 (the 242,000 sale under epoch 1, live run 03.12)",
+ "record": {
+  "consensus_timestamp": "1796324668.689653165",
+  "transaction_id": "0.0.7162784-1796324659-802422186",
+  "name": "CRYPTOTRANSFER",
+  "result": "SUCCESS",
+  "memo_base64": "eDQwMiB0b2xsZ2F0ZQ==",
+  "charged_tx_fee": 397526,
+  "transfers": [
+   {
+    "account": "0.0.802",
+    "amount": 397526,
+    "is_approval": false
+   },
+   {
+    "account": "0.0.7162784",
+    "amount": -397526,
+    "is_approval": false
+   },
+   {
+    "account": "0.0.10181166",
+    "amount": 242000,
+    "is_approval": false
+   },
+   {
+    "account": "0.0.10319277",
+    "amount": -242000,
+    "is_approval": false
+   }
+  ]
+ }
+}
