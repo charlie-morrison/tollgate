@@ -117,7 +117,7 @@ export async function tick({
 
   const now = clock();
   const current = book.current(now);
-  if (book.view(now).next) {
+  if (book.hasPending(now)) {
     return { action: 'hold', reason: 'already-pending', epoch: current.epoch };
   }
 
@@ -142,16 +142,11 @@ export async function tick({
     source,
   });
 
+  // The pending epoch is unconfirmed until the record below exists, and the book never
+  // lets an unconfirmed epoch take effect. So a withdrawal is always possible, even when
+  // a starved event loop runs this after the announced instant.
   const withdraw = (why) => {
-    const t = clock();
-    if (t >= effectiveAt) {
-      // Cannot be withdrawn any more: the change is live. Should be unreachable, since the
-      // deadline is shorter than the notice; if it is reached, say so as loudly as we can.
-      throw new PriceAnnouncementError(
-        `epoch ${next.epoch} took effect at ${message.effectiveAt} without a confirmed announcement (${why})`,
-      );
-    }
-    book.cancel(next.epoch, t);
+    book.cancel(next.epoch, clock());
     return { action: 'withdrawn', reason: why, epoch: current.epoch, window, decision, message };
   };
 
@@ -170,6 +165,7 @@ export async function tick({
         `not before ${message.effectiveAt}`,
     );
   }
+  book.confirm(next.epoch, clock());
 
   return {
     action: 'announced',

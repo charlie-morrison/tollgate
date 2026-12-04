@@ -25,6 +25,7 @@ function encode(obj) {
 function switchingBook() {
   const book = new PriceBook();
   book.announce({ epoch: 1, factorBps: 11_000, effectiveAt: SWITCH }, T);
+  book.confirm(1, T);
   return book;
 }
 

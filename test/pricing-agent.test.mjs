@@ -117,12 +117,14 @@ test('a publisher that never answers is cut off before the notice runs out', { t
     book,
     clock,
     publish: () => new Promise(() => {}),
-    noticeMs: 400,
+    // Wall-clock test, so room for a loaded machine: the price book, not this timer, is
+    // what keeps an unrecorded change from applying (see the starved-loop tests below).
+    noticeMs: 2_000,
     publishTimeoutMs: 100,
   });
   assert.equal(r.action, 'withdrawn');
   assert.match(r.reason, /not confirmed within 100 ms/);
-  assert.ok(Date.now() - started < 400);
+  assert.ok(Date.now() - started < 2_000);
   assert.equal(book.view(Date.now()).next, null);
 });
 
@@ -202,4 +204,53 @@ test('an announcement stays one consensus message, limits included', () => {
   };
   assert.ok(encodeAnnouncement(m).length <= MAX_PRICE_MESSAGE_BYTES);
   assert.throws(() => encodeAnnouncement({ ...m, pad: 'x'.repeat(900) }), PriceAnnouncementError);
+});
+
+test('a publication confirmed after the announced instant cannot have applied the price early', async () => {
+  // A starved event loop: the publisher answers, with a consensus time AFTER the announced
+  // instant, and by then the clock is past it too. The old code had to throw here, because
+  // the change was already live without a record. Now it was never live.
+  const clock = fakeClock(T);
+  const book = busyBook();
+  const r = await tick({
+    book,
+    clock,
+    publish: async () => {
+      clock.advance(45 * S);
+      return { sequenceNumber: 1, consensusAt: T + 40 * S };
+    },
+    publishTimeoutMs: 60 * S, // timers are not trusted here; the book is
+    noticeMs: 90 * S,
+  });
+  assert.equal(r.action, 'announced', 'consensus at T+40 s is before the instant T+90 s');
+
+  const late = busyBook();
+  const clock2 = fakeClock(T);
+  const r2 = await tick({
+    book: late,
+    clock: clock2,
+    publish: async () => {
+      clock2.advance(45 * S);
+      return { sequenceNumber: 1, consensusAt: T + 44 * S };
+    },
+  });
+  assert.equal(r2.action, 'withdrawn');
+  assert.equal(late.current(clock2()).factorBps, 10_000, 'never applied, even for a moment');
+  assert.equal(late.hasPending(clock2()), false);
+});
+
+test('between announcing and the record, buyers are still quoted the old price only', async () => {
+  const clock = fakeClock(T);
+  const book = busyBook();
+  let seenDuring;
+  await tick({
+    book,
+    clock,
+    publish: async () => {
+      seenDuring = book.view(clock());
+      return { sequenceNumber: 1, consensusAt: T + 3 * S };
+    },
+  });
+  assert.equal(seenDuring.next, null, 'not shown as coming before it is on the record');
+  assert.equal(book.view(T).next.factorBps, 11_000, 'shown once confirmed');
 });

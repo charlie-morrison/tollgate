@@ -8,6 +8,11 @@
  * when it was signed. So a price change is never instantaneous:
  *
  *   - it is ANNOUNCED first, as a pending epoch with a future `effectiveAt`;
+ *   - it is CONFIRMED once its public record exists (the agent calls `confirm` only
+ *     after the HCS message reached consensus before `effectiveAt`). An unconfirmed
+ *     epoch never takes effect, however late anyone looks: the rule "no price change
+ *     without a public record ahead of it" is held by this book, not by a timer firing
+ *     on time on a loaded machine;
  *   - at `effectiveAt` it becomes current, and the epoch it replaced stays acceptable
  *     for `graceMs` after that instant. The grace is measured from the announced
  *     switch time, not from whenever a request happened to notice the switch, so the
@@ -66,12 +71,12 @@ export class PriceBook {
     return this.#graceMs;
   }
 
-  /** A pending epoch whose time has come becomes current. Idempotent. */
+  /** A confirmed pending epoch whose time has come becomes current. Idempotent. */
   #advance(now) {
-    if (this.#pending && now >= this.#pending.effectiveAt) {
+    if (this.#pending?.confirmed && now >= this.#pending.effectiveAt) {
       this.#previous = this.#current;
       this.#switchedAt = this.#pending.effectiveAt;
-      this.#current = freezeEpoch(this.#pending);
+      this.#current = freezeEpoch({ epoch: this.#pending.epoch, factorBps: this.#pending.factorBps });
       this.#pending = null;
       for (const epoch of this.#counts.keys()) {
         if (epoch < this.#previous.epoch) this.#counts.delete(epoch);
@@ -151,13 +156,35 @@ export class PriceBook {
       throw new PriceBookError(`effectiveAt must be in the future, got ${effectiveAt} at ${now}`);
     }
     const e = freezeEpoch({ epoch, factorBps });
-    this.#pending = Object.freeze({ ...e, effectiveAt });
-    return this.#pending;
+    this.#pending = Object.freeze({ ...e, effectiveAt, confirmed: false });
+    return { epoch: e.epoch, factorBps: e.factorBps, effectiveAt };
   }
 
   /**
-   * Withdraw a pending epoch before it takes effect. Used when the public announcement
-   * could not be made in time: a price change with no public record must not happen.
+   * The announcement of the pending epoch is on the public record: it may now take
+   * effect at its `effectiveAt`. Confirming after that instant is allowed, because the
+   * caller only confirms a record whose consensus time came before it; the switch and
+   * the grace window still run from the announced instant.
+   */
+  confirm(epoch, now) {
+    checkInstant(now);
+    if (!this.#pending || this.#pending.epoch !== epoch) {
+      throw new PriceBookError(`epoch ${epoch} is not pending`);
+    }
+    this.#pending = Object.freeze({ ...this.#pending, confirmed: true });
+    this.#advance(now);
+  }
+
+  /** Whether an epoch is announced and not yet live, confirmed or not. */
+  hasPending(now) {
+    this.#advance(checkInstant(now));
+    return this.#pending !== null;
+  }
+
+  /**
+   * Withdraw a pending epoch. Used when the public announcement could not be made in
+   * time: a price change with no public record must not happen. An unconfirmed epoch can
+   * be withdrawn even after its `effectiveAt`, since it never took effect.
    */
   cancel(epoch, now) {
     this.#advance(checkInstant(now));
@@ -167,14 +194,18 @@ export class PriceBook {
     this.#pending = null;
   }
 
-  /** What /schedule and the 402 tell a buyer about the price over time. */
+  /**
+   * What /schedule and the 402 tell a buyer about the price over time. Only a change that
+   * is on the public record is shown as coming: an unconfirmed one may yet be withdrawn.
+   */
   view(now) {
     this.#advance(checkInstant(now));
     const graceOpen = this.#previous && now < this.#switchedAt + this.#graceMs;
+    const p = this.#pending?.confirmed ? this.#pending : null;
     return {
       current: { ...this.#current },
-      next: this.#pending
-        ? { ...this.#pending, effectiveAt: new Date(this.#pending.effectiveAt).toISOString() }
+      next: p
+        ? { epoch: p.epoch, factorBps: p.factorBps, effectiveAt: new Date(p.effectiveAt).toISOString() }
         : null,
       stillAccepted: graceOpen
         ? {

@@ -10,6 +10,7 @@ const S = 1_000;
 function bookWithSwitch({ graceMs = DEFAULT_GRACE_MS } = {}) {
   const book = new PriceBook({ graceMs });
   book.announce({ epoch: 1, factorBps: 11_000, effectiveAt: T + 30 * S }, T);
+  book.confirm(1, T);
   return book;
 }
 
@@ -69,12 +70,14 @@ test('only the next epoch number can be announced, one at a time', () => {
     /next epoch must be 1/,
   );
   book.announce({ epoch: 1, factorBps: 11_000, effectiveAt: T + S }, T);
+  book.confirm(1, T);
   assert.throws(
     () => book.announce({ epoch: 2, factorBps: 12_000, effectiveAt: T + 2 * S }, T),
     /already pending/,
   );
   // After the switch, 2 is next.
   book.announce({ epoch: 2, factorBps: 12_000, effectiveAt: T + 3 * S }, T + 2 * S);
+  book.confirm(2, T + 2 * S);
   assert.equal(book.current(T + 3 * S).epoch, 2);
 });
 
@@ -133,8 +136,38 @@ test('an epoch no longer tracked is not counted, and says so instead of throwing
   const book = bookWithSwitch();
   book.recordQuote(0, T);
   book.announce({ epoch: 2, factorBps: 12_000, effectiveAt: T + 300 * S }, T + 200 * S);
+  book.confirm(2, T + 200 * S);
   // At the second switch epoch 0 is two behind: its counters are dropped.
   assert.equal(book.recordPaid(0, T + 301 * S), false);
   assert.deepEqual(book.window(0), { quotes: 0, paid: 0 });
   assert.equal(book.recordQuote(7, T + 301 * S), false, 'a future epoch is not counted either');
+});
+
+test('an unconfirmed epoch never takes effect, however late the book is read', () => {
+  // The announcement has not reached the public record yet: the old price stands even
+  // long after the announced instant, and is not shown to buyers as coming.
+  const book = new PriceBook();
+  book.announce({ epoch: 1, factorBps: 11_000, effectiveAt: T + 30 * S }, T);
+  assert.equal(book.current(T + 31 * S).epoch, 0);
+  assert.deepEqual(book.acceptable(T + 31 * S), [BASE_EPOCH]);
+  assert.equal(book.view(T + 10 * S).next, null);
+  assert.equal(book.hasPending(T + 31 * S), true);
+  // So it can still be withdrawn after that instant, which is what a starved agent needs.
+  book.cancel(1, T + 31 * S);
+  assert.equal(book.hasPending(T + 31 * S), false);
+  assert.equal(book.current(T + 60 * S).epoch, 0);
+});
+
+test('a late confirmation switches at the announced instant, grace included', () => {
+  const book = new PriceBook();
+  book.announce({ epoch: 1, factorBps: 11_000, effectiveAt: T + 30 * S }, T);
+  assert.throws(() => book.confirm(2, T + 5 * S), /not pending/, 'a record for another epoch confirms nothing');
+  assert.equal(book.current(T + 31 * S).epoch, 0);
+  book.confirm(1, T + 40 * S); // record existed before T+30 s; this run only learnt it late
+  assert.equal(book.current(T + 40 * S).epoch, 1);
+  // Grace runs from T+30 s, the public instant, not from the confirmation.
+  assert.equal(book.acceptable(T + 30 * S + 120 * S - 1).length, 2);
+  assert.equal(book.acceptable(T + 30 * S + 120 * S).length, 1);
+  assert.throws(() => book.confirm(1, T + 41 * S), /not pending/);
+  assert.throws(() => new PriceBook().confirm(1, T), /not pending/);
 });
