@@ -115,6 +115,24 @@ export function buildDiscoveryDocument({ config, origin, offers, now = () => new
     };
   }
 
+  // With a pricing agent the price moves, and every move is announced on HCS before it
+  // applies. A buyer that finds us here needs the topic to check a raised price against
+  // the record (src/buyer.mjs), so it is listed next to the schedule. Only the topic id is
+  // read from the pricing config: that object also holds the operator key.
+  if (config.pricing?.topicId) {
+    extensions.priceAnnouncements = {
+      protocol: 'hcs',
+      schema: 'tollgate.price.v1',
+      topicId: config.pricing.topicId,
+      readableBy: 'anyone',
+      rule:
+        'a price above the base schedule applies only after an announcement on this topic ' +
+        'reached consensus before its effectiveAt',
+      verifyItYourself:
+        `${MIRROR_TESTNET}/api/v1/topics/${config.pricing.topicId}/messages?limit=100&order=asc`,
+    };
+  }
+
   return {
     x402Version: X402_VERSION,
     items: [
