@@ -70,7 +70,10 @@ test('an empty window holds and reports no conversion', () => {
 
 test('high conversion raises the price by exactly one step', () => {
   const r = at(10_000, 5, 4); // 80 %
-  assert.deepEqual(r, { factorBps: 11_000, changed: true, reason: 'demand-high', conversionBps: 8_000 });
+  assert.deepEqual(r, {
+    factorBps: 11_000, changed: true, reason: 'demand-high', conversionBps: 8_000,
+    paybackTinybar: '80000', // 4 payers x (220,000 - 200,000)
+  });
 });
 
 test('raising needs enough paying buyers, not just a high ratio', () => {
@@ -81,7 +84,10 @@ test('raising needs enough paying buyers, not just a high ratio', () => {
 
 test('low conversion lowers the price by exactly one step', () => {
   const r = at(10_000, 10, 1); // 10 %
-  assert.deepEqual(r, { factorBps: 9_000, changed: true, reason: 'demand-low', conversionBps: 1_000 });
+  assert.deepEqual(r, {
+    factorBps: 9_000, changed: true, reason: 'demand-low', conversionBps: 1_000,
+    paybackTinybar: '1600000', // 9 unpaid x 180,000 - 1 payer x 20,000
+  });
 });
 
 test('the thresholds are inclusive and exact in integers', () => {
@@ -115,6 +121,7 @@ test('buyers who pay straight from the schedule count as demand', () => {
   // quote. That is the strongest demand signal there is, not a counting error.
   assert.deepEqual(at(10_000, 0, 3), {
     factorBps: 11_000, changed: true, reason: 'demand-high', conversionBps: null,
+    paybackTinybar: '60000',
   });
   assert.equal(at(10_000, 1, 4).conversionBps, 40_000);
   assert.equal(at(10_000, 2, 2).reason, 'small-sample', 'still below minSample on both sides');

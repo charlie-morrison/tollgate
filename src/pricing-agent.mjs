@@ -54,6 +54,9 @@ export function buildPriceAnnouncement({
     reason: decision.reason,
     window: { quotes: window.quotes, paid: window.paid },
     conversionBps: decision.conversionBps,
+    // What this change can earn per window of this size (pricing.mjs paybackTinybar),
+    // set against limits.announceCostTinybar: the reader sees why it was worth saying.
+    paybackTinybar: decision.paybackTinybar ?? null,
     limits: { ...limits },
     policy: 'tollgate src/pricing.mjs nextFactor',
   };

@@ -38,6 +38,25 @@ export const DEFAULT_LIMITS = Object.freeze({
   hiBps: 6_000,
   loBps: 2_000,
   minSample: 3,
+  // What one price announcement costs, in tinybar. 0 means the caller has not said, and
+  // then no change is held back for cost. The gateway always says: it passes
+  // MEASURED_ANNOUNCE_COST unless the owner sets TOLLGATE_PRICE_ANNOUNCE_COST.
+  announceCostTinybar: 0,
+  // How many windows of the same size a change may take to pay for its announcement.
+  paybackWindows: 1,
+});
+
+/**
+ * The cost of one price announcement, measured on testnet on 2026-12-03 from the mirror:
+ * the two ConsensusSubmitMessage fees were 734,474 and 751,485 tinybar, and each was
+ * followed by a record query paid with a transfer of about 197,000 more. The dearer one
+ * came to about 950,000; this rounds up, so that when the estimate is off, the agent
+ * holds a price it could have moved rather than pays for a change that does not pay back.
+ */
+export const MEASURED_ANNOUNCE_COST = Object.freeze({
+  tinybar: 960_000,
+  measuredAt: '2026-12-03',
+  network: 'testnet',
 });
 
 function isWhole(n) {
@@ -79,6 +98,9 @@ export function validateLimits(limits, schedule = SCHEDULE) {
   if (l.minSample < 1) {
     throw new PricingConfigError('minSample must be at least 1', { field: 'minSample' });
   }
+  if (l.paybackWindows < 1) {
+    throw new PricingConfigError('paybackWindows must be at least 1', { field: 'paybackWindows' });
+  }
   const cheapest = applyFactor(schedule.base, l.minFactorBps);
   if (cheapest <= schedule.measuredSettlementFee) {
     throw new PricingConfigError(
@@ -102,10 +124,40 @@ export function conversionBps({ quotes, paid }) {
 }
 
 /**
+ * What a move from `factorBps` to `next` can earn in one window like the one observed,
+ * in tinybar, priced on the cheapest call (base x factor).
+ *
+ * Raising: the same paying buyers pay the difference. This assumes nobody leaves, so it
+ * is the most a raise can earn; the cheapest call makes it a lower bound per call. Both
+ * point the same way the gate wants: it is easier to hold than to announce.
+ *
+ * Lowering: the best case, in which every quote that did not pay now pays the lower
+ * price, less what the buyers who were already paying stop paying. A lowering that cannot
+ * pay for itself even then is not worth announcing.
+ *
+ * Exported so a reader of an announcement can recompute the figure it carries.
+ */
+export function paybackTinybar({ factorBps, next, window, schedule = SCHEDULE }) {
+  const cur = applyFactor(schedule.base, factorBps);
+  const nxt = applyFactor(schedule.base, next);
+  const paid = BigInt(window.paid);
+  if (next > factorBps) return paid * (nxt - cur);
+  const unconverted = window.quotes > window.paid ? BigInt(window.quotes - window.paid) : 0n;
+  return unconverted * nxt - paid * (cur - nxt);
+}
+
+/**
  * Decide the factor for the next epoch.
  *
+ * A move the band asks for is still held (reason `payback`) when, at the volume of the
+ * window that asked for it, it cannot pay for its own announcement within
+ * `paybackWindows` windows. Nothing is lost by holding: the counters keep running under
+ * the current epoch, so the same move passes on a later tick once enough buyers have
+ * shown up to pay for saying it.
+ *
  * @param {{factorBps: number, window: {quotes: number, paid: number}, limits?: object}} input
- * @returns {{factorBps: number, changed: boolean, reason: string, conversionBps: number|null}}
+ * @returns {{factorBps: number, changed: boolean, reason: string, conversionBps: number|null,
+ *           paybackTinybar?: string}}
  */
 export function nextFactor({ factorBps, window, limits = {} }) {
   const l = validateLimits(limits);
@@ -133,15 +185,25 @@ export function nextFactor({ factorBps, window, limits = {} }) {
   const high = paid >= l.minSample && BigInt(paid) * BPS >= BigInt(l.hiBps) * BigInt(quotes);
   const low = quotes >= l.minSample && BigInt(paid) * BPS <= BigInt(l.loBps) * BigInt(quotes);
 
+  // A move is announced only if it can pay for the announcement. The gain is a string
+  // in the result because it is BigInt money and the result is published as JSON.
+  const move = (next, reason) => {
+    const gain = paybackTinybar({ factorBps, next, window });
+    if (gain * BigInt(l.paybackWindows) < BigInt(l.announceCostTinybar)) {
+      return { ...hold('payback'), paybackTinybar: gain.toString() };
+    }
+    return { factorBps: next, changed: true, reason, conversionBps: conv, paybackTinybar: gain.toString() };
+  };
+
   if (high) {
     const next = Math.min(factorBps + l.maxStepBps, l.maxFactorBps);
     if (next === factorBps) return hold('at-max');
-    return { factorBps: next, changed: true, reason: 'demand-high', conversionBps: conv };
+    return move(next, 'demand-high');
   }
   if (low) {
     const next = Math.max(factorBps - l.maxStepBps, l.minFactorBps);
     if (next === factorBps) return hold('at-min');
-    return { factorBps: next, changed: true, reason: 'demand-low', conversionBps: conv };
+    return move(next, 'demand-low');
   }
   return hold('in-band');
 }
