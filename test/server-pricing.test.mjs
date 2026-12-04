@@ -96,11 +96,14 @@ function quietLog() {
   return { lines, log: (...a) => lines.log.push(a.join(' ')), error: (...a) => lines.error.push(a.join(' ')) };
 }
 
-/** 50 quotes, 48 paid: enough that a one-step raise pays for its announcement (48 x 20,000). */
+/**
+ * 62 quotes, 60 paid: enough that a one-step raise pays for its announcement under the
+ * gateway's default cost (60 x 20,000 = 1,200,000).
+ */
 function busyBook(at) {
   const book = new PriceBook();
-  for (let i = 0; i < 50; i++) book.recordQuote(0, at);
-  for (let i = 0; i < 48; i++) book.recordPaid(0, at);
+  for (let i = 0; i < 62; i++) book.recordQuote(0, at);
+  for (let i = 0; i < 60; i++) book.recordPaid(0, at);
   return book;
 }
 
@@ -162,8 +165,8 @@ test('a server with pricing configured quotes from its price book', async () => 
 
 test('the announcement cost comes from the environment, and 0 is an explicit choice', async () => {
   assert.equal(
-    configFromEnv({ ...PRICED, TOLLGATE_PRICE_ANNOUNCE_COST: '1200000' }).pricing.limits.announceCostTinybar,
-    1_200_000,
+    configFromEnv({ ...PRICED, TOLLGATE_PRICE_ANNOUNCE_COST: '1500000' }).pricing.limits.announceCostTinybar,
+    1_500_000,
   );
   assert.equal(configFromEnv({ ...PRICED, TOLLGATE_PRICE_PAYBACK_WINDOWS: '3' }).pricing.limits.paybackWindows, 3);
   assert.throws(() => configFromEnv({ ...PRICED, TOLLGATE_PRICE_PAYBACK_WINDOWS: '0' }), /paybackWindows/);

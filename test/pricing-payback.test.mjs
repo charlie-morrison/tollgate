@@ -10,16 +10,20 @@ import {
 } from '../src/pricing.mjs';
 import { encodeAnnouncement, tick } from '../src/pricing-agent.mjs';
 
-// The figure the gateway uses by default: one announcement on testnet, 03.12, rounded up.
-const COST = MEASURED_ANNOUNCE_COST.tinybar;
+// A fixed cost for the gate's arithmetic (the 03.12 measurement, rounded up). The default
+// the gateway uses moves with the HBAR rate and has its own test below.
+const COST = 960_000;
 
 const at = (factorBps, quotes, paid, limits) =>
   nextFactor({ factorBps, window: { quotes, paid }, limits });
 
-test('the measured announcement cost is the dearer of the two real ones, rounded up', () => {
-  // 751,485 (message) + 198,781 (record query) on 03.12; the default must not be below it.
-  assert.ok(COST >= 751_485 + 198_781);
-  assert.equal(validateLimits({ announceCostTinybar: COST }).announceCostTinybar, COST);
+test('the default covers the dearest announcement measured so far, with room to spare', () => {
+  // Message + record query, from the mirror: 03.12 751,485 + 198,781; 04.12 883,366 + 208,202.
+  const dearest = Math.max(751_485 + 198_781, 883_366 + 208_202);
+  assert.equal(MEASURED_ANNOUNCE_COST.dearestMeasured, dearest);
+  assert.ok(MEASURED_ANNOUNCE_COST.tinybar >= dearest * 1.05, 'headroom for the HBAR rate to move');
+  const d = MEASURED_ANNOUNCE_COST.tinybar;
+  assert.equal(validateLimits({ announceCostTinybar: d }).announceCostTinybar, d);
 });
 
 test('a raise that cannot pay for its own announcement is held, with the shortfall shown', () => {

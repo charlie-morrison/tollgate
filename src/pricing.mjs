@@ -47,16 +47,24 @@ export const DEFAULT_LIMITS = Object.freeze({
 });
 
 /**
- * The cost of one price announcement, measured on testnet on 2026-12-03 from the mirror:
- * the two ConsensusSubmitMessage fees were 734,474 and 751,485 tinybar, and each was
- * followed by a record query paid with a transfer of 196,401 and 198,781. The dearer one
- * came to 950,266; this rounds up, so that when the estimate is off, the agent
- * holds a price it could have moved rather than pays for a change that does not pay back.
+ * The cost of one price announcement on testnet, read from the mirror: a
+ * ConsensusSubmitMessage fee plus the record query that confirms it.
+ *
+ *   2026-12-03: 734,474 + 196,401 and 751,485 + 198,781 (dearer: 950,266)
+ *   2026-12-04: 876,288 / 881,951 / 883,366 + 208,202 each (dearest: 1,091,568)
+ *
+ * Hedera fees are fixed in US dollars, so what they cost in tinybar follows the HBAR rate:
+ * +14.9% in one day here. The 03.12 default (960,000) no longer covered the 04.12 cost,
+ * which meant the agent could announce a change that did not pay back. This is the 04.12
+ * figure plus about 10% for further moves, so that an error still makes the agent hold
+ * rather than spend. It is a snapshot and will go stale; an owner can set
+ * TOLLGATE_PRICE_ANNOUNCE_COST.
  */
 export const MEASURED_ANNOUNCE_COST = Object.freeze({
-  tinybar: 960_000,
-  measuredAt: '2026-12-03',
+  tinybar: 1_200_000,
+  measuredAt: '2026-12-04',
   network: 'testnet',
+  dearestMeasured: 1_091_568,
 });
 
 function isWhole(n) {
