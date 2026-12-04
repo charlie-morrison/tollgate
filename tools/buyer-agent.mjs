@@ -144,6 +144,9 @@ for (let n = 1; n <= calls; n++) {
       entry.factorBps = quote.factorBps;
       const record = checkAnnounced({ factorBps: quote.factorBps, messages: await priceMessages(), now: Date.now() });
       entry.announcement = record.needed ? { topic: priceTopic, sequence: record.sequence, consensusAt: record.consensusAt } : 'base schedule, none needed';
+      if (record.needed) {
+        log(`call ${n}: factor ${quote.factorBps} is on HCS ${priceTopic}: seq ${record.sequence}, consensus ${record.consensusAt}`);
+      }
 
       const plan = planPurchase({
         amount: quote.amount,
