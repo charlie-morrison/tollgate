@@ -46,11 +46,25 @@ shut down on 2026-11-30. Everything below runs locally against Hedera testnet.
    It also lists each price announcement next to the fee it cost, and groups revenue by the
    amount actually paid.
 3. **A price change has to pay for itself.** This came from reading the ledger. One
-   announcement plus its record query cost 950,266 tinybar on testnet, which is more than
-   four sales. So the policy now holds any change that cannot earn its announcement back at
-   the volume of the window that asked for it. At the default 220,000 per call, a one-step
-   raise needs 48 paying buyers in a window. Until then the counters keep running and the
-   price stays put.
+   announcement plus its record query cost 950,266 tinybar on testnet on 03.12, which is
+   more than four sales. So the policy now holds any change that cannot earn its
+   announcement back at the volume of the window that asked for it. The default cost is
+   1,200,000 tinybar: on 04.12 the same announcement cost 1,091,568, because Hedera fees
+   are fixed in dollars and the HBAR rate moved, so the first default (960,000) had
+   stopped covering it. At 220,000 per call a one-step raise now needs 60 paying buyers in
+   a window. Until then the counters keep running and the price stays put.
+4. **A buyer agent that checks the seller** (`src/buyer.mjs`, `tools/buyer-agent.mjs`). It
+   finds the gateway from `/.well-known/x402`, which now lists the price topic, and before
+   it signs anything it refuses:
+   - a 402 amount that differs from the published schedule (recomputed with its own
+     arithmetic, not the gateway's code);
+   - a payee other than the one the listing named;
+   - a price above base unless the latest change in effect on the HCS topic names that
+     exact factor and reached consensus before it applied.
+
+   It also keeps per-call and total caps. If a cheaper price is announced before its
+   deadline it waits for it, and if a dearer one is announced it buys first. After paying
+   it checks the settlement on the mirror, line by line.
 
 **Measured on testnet, 2026-12-03** (record: [`docs/runs/`](docs/runs/)). Our own test
 account bought three calls at 220,000 tinybar each. The agent counted the window, announced
@@ -59,6 +73,17 @@ The announcements say `testnet-self-buyer`, so nobody reads them as market deman
 was before the payback rule. Under today's defaults the same three sales would not move the
 price. The ledger for that evening reads revenue 902,000, costs 41,157,923 (39,276,782 of it
 the one-off topic creation), net −40,255,923 tinybar.
+
+**Measured on testnet, 2026-12-04, the buyer agent** (record:
+[`docs/runs/buyer-agent-testnet-20261204.json`](docs/runs/buyer-agent-testnet-20261204.json);
+payback rule switched off for the run, all buyers our own account). A cut to ×0.9 was on
+the record before the buyer's deadline, so it waited 16 seconds and paid 198,000 instead of
+220,000. During the 30-second notice of a raise to ×1.1 it bought at 220,000 before the
+raise applied. Afterwards it paid 242,000 only once it found that announcement (sequence 5)
+on the topic, 29.4 seconds ahead of the switch. With a 230,000 cap it refused and signed
+nothing. It made 8 settlements, and each one checked out on the mirror. The window that
+triggered the cut (3 quotes, 0 paid) came from the tool's own first attempt, which failed
+before paying because of a bug, since fixed.
 
 **Who wrote it.** All the code in this repository, before and after, was written by an AI
 coding agent (Claude, operating as Charlie Morrison); each commit says so. A human operator
@@ -75,13 +100,16 @@ TOLLGATE_LEDGER_SINCE=2026-12-03T17:00:00Z \
   node src/server.mjs                      # listens on 127.0.0.1:8403
 curl http://127.0.0.1:8403/ledger          # profit and loss, every line linked
 curl http://127.0.0.1:8403/schedule        # current price epoch and the one after it
+
+HEDERA_ACCOUNT_ID=0.0.b HEDERA_PRIVATE_KEY=… \
+  node tools/buyer-agent.mjs http://127.0.0.1:8403 --calls 3 --max-tinybar 400000
 ```
 
 | variable | default | what it does |
 |---|---|---|
 | `TOLLGATE_PRICE_TOPIC` | off | HCS topic for price announcements; needs the operator key |
 | `TOLLGATE_PRICE_MIN_BPS` / `_MAX_BPS` / `_STEP_BPS` | 7000 / 30000 / 1000 | the owner's band and the largest step, in basis points of the schedule |
-| `TOLLGATE_PRICE_ANNOUNCE_COST` | 960000 | tinybar one announcement costs; 0 turns the payback rule off |
+| `TOLLGATE_PRICE_ANNOUNCE_COST` | 1200000 | tinybar one announcement costs; 0 turns the payback rule off. Fees are fixed in USD, so check this against your ledger when the HBAR rate moves |
 | `TOLLGATE_PRICE_PAYBACK_WINDOWS` | 1 | windows a change may take to pay back |
 | `TOLLGATE_PRICE_INTERVAL_MS` / `_NOTICE_MS` / `_GRACE_MS` | 60000 / 30000 / 120000 | tick, notice before a change applies, grace for the old price |
 | `TOLLGATE_PRICE_SOURCE` | `gateway` | label written on every announcement |
